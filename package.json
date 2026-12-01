@@ -1,0 +1,10 @@
+{
+  "name": "nerditos-halftone-pro",
+  "private": true,
+  "version": "2.0.0-beta",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs && node test-png.mjs && node v2/test-engine.mjs && node v2/test-adapter.mjs",
+    "test:v2": "node v2/test-engine.mjs && node v2/test-adapter.mjs"
+  }
+}
