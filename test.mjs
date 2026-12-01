@@ -13,3 +13,9 @@ for(const shape of ['round','ellipse','square','diamond','line']){
  check(joined.every((v,i)=>v===whole.data[i]));check(count===whole.opaque);
 }
 console.log(checks+' checks passed including tiled continuity');
+
+const proxySource=new Uint8ClampedArray([255,0,0,128,22,33,44,255,10,20,30,0]);
+const proxy=render(proxySource,3,1,{...defaults,pitch:.8},0,0,true);
+const binary=render(proxySource,3,1,{...defaults,pitch:.8});
+check(proxy.data[3]===128);check(proxy.data[7]===255);check(proxy.data[11]===0);check(binary.data.every((v,i)=>i%4!==3||v===0||v===255));
+console.log(checks+' checks passed including proxy coverage');
