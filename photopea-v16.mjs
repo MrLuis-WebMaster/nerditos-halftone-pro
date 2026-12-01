@@ -95,3 +95,36 @@ export async function captureWithState(bridge,target=null,verify=false){
   }
  }
 }
+
+// Final output is transferred as a local binary file, not a giant data URI.
+// Record all existing tabs so an unrelated document can never be closed.
+export function binaryInventoryScript(target){
+ return 'var d=find('+JSON.stringify(target)+');if(!same(app.activeDocument,'+JSON.stringify(target)+'))throw Error("Vuelve al diseño original.");var a=[];for(var i=0;i<app.documents.length;i++)a.push(info(app.documents[i]));return JSON.stringify(a);';
+}
+export function parseInventory(value){let a;try{a=JSON.parse(value)}catch{throw Error('No se pudo identificar las pestañas de Photopea.')}if(!Array.isArray(a)||!a.length||a.some(k=>!k||typeof k.source!=='string'||typeof k.name!=='string'||!Number.isFinite(k.w)||!Number.isFinite(k.h)))throw Error('Inventario de documentos inválido.');return a;}
+export function claimBinaryScript(before,w,h){
+ return 'var old='+JSON.stringify(before)+',a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i],known=false;for(var j=0;j<old.length;j++)if(same(d,old[j]))known=true;if(!known)a.push(d);}if(a.length===0&&app.documents.length===old.length)return "WAIT";if(a.length!==1||app.documents.length!==old.length+1)throw Error("Se abrieron otras pestañas durante la transferencia.");var d=a[0];if(!same(app.activeDocument,info(d))||Number(d.width)!=='+w+'||Number(d.height)!=='+h+'||d.layers.length!==1)throw Error("No se pudo identificar con seguridad el PNG temporal.");return JSON.stringify(info(d));';
+}
+export function copyBinaryScript(target,temp){
+ return topLayers+'var d=find('+JSON.stringify(target)+'),src=find('+JSON.stringify(temp)+');if(same(d,info(src))||!same(app.activeDocument,info(src)))throw Error("El PNG temporal no está activo.");if(named(d,'+JSON.stringify(STAGE)+').length)throw Error("Ya existe una capa pendiente.");if(src.layers.length!==1||Number(src.width)!==Number(d.width)||Number(src.height)!==Number(d.height))throw Error("El PNG temporal no coincide con el original.");var a=src.layers[0],b=a.bounds,sx=Number(b[0]),sy=Number(b[1]),sw=Number(b[2])-sx,sh=Number(b[3])-sy;if(!(sw>0&&sh>0))throw Error("El PNG temporal no contiene píxeles visibles.");src.activeLayer=a;src.selection.selectAll();src.selection.copy();app.activeDocument=d;var count=d.layers.length;d.activeLayer=d.layers[0];d.paste();if(d.layers.length!==count+1)throw Error("Photopea no creó una capa rasterizada al pegar.");var out=d.activeLayer;out.name='+JSON.stringify(STAGE)+';var q=out.bounds,qw=Number(q[2])-Number(q[0]),qh=Number(q[3])-Number(q[1]);if(!(qw>0&&qh>0)||Math.abs(qw-sw)>0.01||Math.abs(qh-sh)>0.01)throw Error("El pegado alteró los límites de los píxeles.");out.translate(sx-Number(q[0]),sy-Number(q[1]));q=out.bounds;if(Math.abs(Number(q[0])-sx)>0.01||Math.abs(Number(q[1])-sy)>0.01)throw Error("No se pudo alinear la capa rasterizada.");out.visible=true;return true;';
+}
+export function closeBinaryScript(target,temp){
+ return 'var d=find('+JSON.stringify(target)+'),s=find('+JSON.stringify(temp)+');if(same(d,info(s)))throw Error("No se puede cerrar el documento original.");app.activeDocument=s;s.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=d;return true;';
+}
+export async function insertBinary(bridge,blob,key,w,h,onPhase=()=>{}){
+ const before=parseInventory((await bridge.script(binaryInventoryScript(key))).value);let temp=null;
+ try{
+  onPhase('Transfiriendo PNG sin compresión adicional…');
+  await bridge.call(await blob.arrayBuffer());
+  for(let i=0;i<30;i++){
+   const v=(await bridge.script(claimBinaryScript(before,w,h))).value;
+   if(v==='WAIT'){await new Promise(r=>setTimeout(r,200));continue;}
+   temp=parseInventory('['+v+']')[0];break;
+  }
+  if(!temp)throw Error('Photopea no confirmó la apertura del PNG temporal.');
+  onPhase('Copiando píxeles al documento original…');
+  if((await bridge.script(copyBinaryScript(key,temp))).value!==true)throw Error('Photopea no confirmó el pegado de píxeles.');
+ }finally{
+  if(temp&&(await bridge.script(closeBinaryScript(key,temp))).value!==true)throw Error('No se pudo cerrar el PNG temporal de forma segura.');
+ }
+}
