@@ -19,3 +19,9 @@ El modo estricto borra cualquier píxel con alfa original menor de 255. Umbral c
 `node test.mjs` (Node moderno). 189 comprobaciones originales, más pruebas de continuidad por bloques de RGBA, formas, colores, tamaños, eliminación por umbral y modo estricto. La prueba de integración real con Photopea debe efectuarse luego de publicar: importar, generar, verificar PNG, abrir resultado y comprobar original intacto.
 
 API oficial: https://www.photopea.com/api/plugins y https://www.photopea.com/api/live.
+
+
+## v1.2: lienzo y presets de tela
+Importa el documento activo con el fondo no deseado oculto. El plugin vincula ese documento. Los cambios de parámetros se envían automáticamente al lienzo tras una breve pausa; se genera una capa temporal opaca de simulación de tela (vista aproximada de hasta 1200 px, ampliada al tamaño de lienzo), sin tocar las capas originales. Quitar vista previa la elimina y muestra el original. No edites o guardes con la capa TEMP activa; si cierras el panel sin quitarla, puedes ocultarla o borrarla manualmente. Antes de aplicar, revisa el recorte central 1:1. Aplicar como capa procesa a resolución original, inserta el PNG transparente como capa y retira la vista previa. Si está marcada la opción de ocultar originales, sus capas quedan ocultas, no borradas. Puedes volver a mostrarlas desde Capas. Nuevo documento conserva el método anterior. Los presets son puntos de partida ajustables, no calibraciones de RIP ni sustitutos de prueba física.
+
+La mensajería se serializa y valida el documento objetivo y dimensiones. La duplicación y transformación de capas usan el modelo de Photopea, y requieren validación real en el editor. Si fallan se conserva el método de exportación PNG / documento nuevo. No se modifican los documentos originales durante la vista previa salvo por la capa temporal.
