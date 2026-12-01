@@ -1,10 +1,10 @@
-import {render} from './engine.mjs?v=3';
+import {render} from './engine.mjs?v=4';
 import {encodePNG} from './png.mjs?v=3';
 self.onmessage=async({data:m})=>{
  let bmp;
  try{
   if(m.kind==='preview'){
-   const r=render(m.data,m.w,m.h,m.o,m.x||0,m.y||0);self.postMessage({kind:'preview',data:r.data.buffer,opaque:r.opaque},[r.data.buffer]);return;
+   const r=render(m.data,m.w,m.h,m.o,m.x||0,m.y||0,!!m.averageProxy);self.postMessage({kind:'preview',data:r.data.buffer,opaque:r.opaque},[r.data.buffer]);return;
   }
   if(m.kind!=='full')throw Error('Operación desconocida');
   if(typeof CompressionStream==='undefined'||typeof OffscreenCanvas==='undefined')throw Error('Actualiza Chrome o Edge para procesar imágenes grandes.');
