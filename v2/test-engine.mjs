@@ -1,4 +1,4 @@
-import {maskTile,scan,stats,matchStats} from './domain.mjs';
+import {maskTile,scan,stats,matchStats,restrictMask} from './domain.mjs';
 import {packBits,MaskedPSD,inspectLayerMasks} from './psd.mjs';
 let checks=0;const check=(v)=>{if(!v)throw Error('Check '+(checks+1));checks++};
 const rgba=Uint8ClampedArray.of(255,0,0,255,0,0,0,128,255,255,255,0,100,50,20,200);
@@ -13,3 +13,4 @@ for(const n of [1,2,3,127,128,129,257,30000])for(const f of [i=>9,i=>i%256,i=>Ma
 const psd=new MaskedPSD(4,1,'NERDITOS | Test | 1');psd.push(rgba,Uint8Array.of(255,0,0,255));const parts=psd.finish(),bytes=Uint8Array.from(parts.flatMap(x=>Array.from(x))),v=new DataView(bytes.buffer);check(String.fromCharCode(...bytes.slice(0,4))==='8BPS');check(v.getUint32(14)===1&&v.getUint32(18)===4);let p=26;p+=4+v.getUint32(p);p+=4+v.getUint32(p);const layerSection=v.getUint32(p);p+=4;check(layerSection>0);p+=4;check(v.getInt16(p)===-1);p+=2+16;check(v.getUint16(p)===5);p+=2;check(v.getInt16(p+24)===-2);p+=30+12;const extra=v.getUint32(p);p+=4;check(extra>20&&v.getUint32(p)===20);check(inspectLayerMasks(bytes)[0].hasMask&&inspectLayerMasks(bytes)[0].name==='NERDITOS | Test | 1');
 check(matchStats({w:4,h:1,...scan(stats(),Uint8Array.of(255,0,0,255))},{w:4,h:1,...scan(stats(),Uint8Array.of(255,0,0,255))}));
 console.log(checks+' checks: mask operations, tile continuity, PackBits and PSD mask metadata');
+const sel=restrictMask(Uint8Array.of(0,255,0,255),rgba,Uint8Array.of(0,255,128,128));check(String(sel)==='255,255,0,228');console.log(checks+' checks including selection blending');

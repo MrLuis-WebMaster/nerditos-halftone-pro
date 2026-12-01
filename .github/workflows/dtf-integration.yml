@@ -1,0 +1,26 @@
+name: DTF integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['v2/**', 'engine.mjs', 'png.mjs', 'package.json', '.github/workflows/dtf-integration.yml']
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+  photopea:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:live

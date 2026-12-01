@@ -26,3 +26,11 @@ export function label(o,id){o=normalize(o);const t=o.tool==='halftone'?'Semitono
 export function stats(){return {opaque:0,partial:0,transparent:0,hash:2166136261};}
 export function scan(s,alpha){for(const a of alpha){if(a===255)s.opaque++;else if(a)s.partial++;else s.transparent++;s.hash=Math.imul(s.hash^a,16777619)>>>0;}return s;}
 export function matchStats(expected,actual){if(!actual||expected.w!==actual.w||expected.h!==actual.h)throw Error('Dimensiones distintas en Photopea.');if(!actual.opaque&&!actual.partial)throw Error('Photopea devolvió una capa transparente.');if(expected.opaque!==actual.opaque||expected.partial!==actual.partial||expected.hash!==actual.hash)throw Error('El patrón alfa cambió durante la transferencia.');return true;}
+
+// Soft selections preserve the source outside the selected region and interpolate at feathered edges.
+export function restrictMask(mask,rgba,selection){
+ if(!selection)return mask;
+ if(selection.length!==mask.length||rgba.length!==mask.length*4)throw Error('Selección y diseño no coinciden.');
+ for(let i=0;i<mask.length;i++){const t=selection[i];mask[i]=Math.round((mask[i]*t+rgba[i*4+3]*(255-t))/255)}
+ return mask;
+}

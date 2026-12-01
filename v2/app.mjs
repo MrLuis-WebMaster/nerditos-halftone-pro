@@ -1,17 +1,22 @@
 import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
 import {initial,normalize,presets,label,matchStats,stats,scan} from './domain.mjs';
-import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,openMaskedTest,closeTest,duplicateScript} from './adapter.mjs';
+import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,openMaskedTest,closeTest,duplicateScript,captureSelection,groupAndVerify,selectProbeScript} from './adapter.mjs';
 const $=id=>document.getElementById(id),embedded=parent!==window,origin=(()=>{try{const o=new URL(document.referrer).origin;return ['https://www.photopea.com','https://photopea.com'].includes(o)?o:'https://www.photopea.com'}catch{return 'https://www.photopea.com'}})(),bridge=embedded?new Bridge(window,parent,origin):null;
 const titles={halftone:'Semitonos',alpha:'Borrar semitransparencias',color:'Borrar color'},actions={halftone:'Aplicar semitonos',alpha:'Borrar semitransparencias',color:'Borrar color seleccionado'};
 const byTool=Object.fromEntries(Object.keys(titles).map(t=>[t,{...initial,tool:t}]));let tool='halftone',src=null,doc=null,busy=false,previewWorker=null,activeWorker=null,previewTimer=null,liveTimer=null,revision=0,previewImage=null,showOriginal=false,previewRecord=null,lastResult=null,editing=null,lastApplied=null,sourceMode='active',errorText='',connecting=false;
 function loadStore(){try{return JSON.parse(localStorage.getItem('nerditos-v2-operations')||'{}')||{}}catch{return {}}}
-let tested=false;let records=loadStore();function persist(){try{localStorage.setItem('nerditos-v2-operations',JSON.stringify(records))}catch{status('No se pudieron guardar los parámetros localmente. La máscara sigue en el PSD.')}}
+let tested=false;let records=loadStore();
+function selectionDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('nerditos-dtf-v2',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('selections'))q.result.createObjectStore('selections')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
+async function selectionSnapshot(key,blob){
+ const db=await selectionDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('selections',blob?'readwrite':'readonly'),store=tx.objectStore('selections'),r=blob?store.put(blob,key):store.get(key);tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('No se guardó la selección'))})}finally{db.close()}
+}
+function persist(){try{localStorage.setItem('nerditos-v2-operations',JSON.stringify(records))}catch{status('No se pudieron guardar los parámetros localmente. La máscara sigue en el PSD.')}}
 const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 function status(s){$('status').textContent=s;errorText=s}
 function log(s){$('log').textContent=(new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent).slice(0,5000)}
 function setBusy(v){busy=v;buttons()}
 function buttons(){
- for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#reset,#source,#sync,#edit,#history,#hideSource,#live,#diagnostic,#file'))b.disabled=busy||connecting;
+ for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#reset,#source,#sync,#edit,#history,#hideSource,#live,#diagnostic,#file,#exportSettings,#importSettings'))b.disabled=busy||connecting;
  $('apply').disabled=busy||connecting||!src;$('apply').textContent=editing?'Actualizar '+titles[tool].toLowerCase()+' (nueva versión)':actions[tool];
  $('restore').disabled=busy||connecting||(!previewRecord&&!lastApplied);$('canvasPreview').disabled=busy||connecting||!src||!embedded;
  $('savePNG').disabled=busy||!lastResult;$('savePSD').disabled=busy||!lastResult;
@@ -36,14 +41,14 @@ function draw(){
 }
 function changed(){
  revision++;clearTimeout(previewTimer);clearTimeout(liveTimer);previewWorker?.terminate();previewWorker=null;renderControls();
- if(!src)return;const rev=revision;previewTimer=setTimeout(()=>{const p=src.proxy,o=options(),scale=src.scale;const w=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});previewWorker=w;w.onmessage=e=>{if(rev!==revision)return;w.terminate();previewWorker=null;if(e.data.error){status(e.data.error);return}previewImage=new ImageData(new Uint8ClampedArray(e.data.data),e.data.w,e.data.h);draw()};w.onerror=()=>{w.terminate();if(previewWorker===w)previewWorker=null;status('No se pudo calcular la vista auxiliar.')};w.postMessage({kind:'preview',data:p.data,w:p.width,h:p.height,options:{...o,proxyPitch:o.pitch*scale},proxy:scale<1&&o.pitch*scale<1.75})},100);
+ if(!src)return;const rev=revision;previewTimer=setTimeout(()=>{const p=src.proxy,o=options(),scale=src.scale;const w=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});previewWorker=w;w.onmessage=e=>{if(rev!==revision)return;w.terminate();previewWorker=null;if(e.data.error){status(e.data.error);return}previewImage=new ImageData(new Uint8ClampedArray(e.data.data),e.data.w,e.data.h);draw()};w.onerror=()=>{w.terminate();if(previewWorker===w)previewWorker=null;status('No se pudo calcular la vista auxiliar.')};w.postMessage({kind:'preview',data:p.data,w:p.width,h:p.height,options:{...o,proxyPitch:o.pitch*scale},proxy:scale<1&&o.pitch*scale<1.75,selection:src.selection})},100);
  if(embedded&&$('live').checked&&src.width*src.height<=2000000&&!busy&&!connecting)liveTimer=setTimeout(()=>perform(true),700);
 }
 function history(state){const el=$('history'),old=el.value;el.replaceChildren(new Option('Nueva operación',''));for(const l of state?.layers||[])if(records[l.name])el.add(new Option(l.name,l.name));if([...el.options].some(o=>o.value===old))el.value=old;}
-async function readBlob(blob,key,names,state){
+async function readBlob(blob,key,names,state,selectionBlob=null){
  const bmp=await createImageBitmap(blob);try{const width=bmp.width,height=bmp.height;if(key&&(key.w!==width||key.h!==height))throw Error('Las dimensiones del origen no coinciden.');
  const scale=Math.min(1,1100/Math.max(width,height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(width*scale));c.height=Math.max(1,Math.round(height*scale));const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bmp,0,0,c.width,c.height);const proxy=ctx.getImageData(0,0,c.width,c.height);let any=false;for(let i=3;i<proxy.data.length;i+=4)if(proxy.data[i]){any=true;break}if(!any)throw Error('El origen capturado está vacío. Activa una capa con píxeles y actualiza el origen.');
- src={blob,key,names,state,width,height,scale,proxy};previewImage=null;$('doc').textContent=(key?key.name:'Archivo local')+' · '+width+' × '+height+' px';$('origin').textContent=names?.join(' + ')||'Archivo local';$('detail').textContent='Vista auxiliar · '+(width*height/1e6).toFixed(1)+' MP · '+(scale<1?'aproximada':'resolución original');if(key?.dpi)byTool[tool].dpi=key.dpi;changed();
+ let selection=null;if(selectionBlob){const sb=await createImageBitmap(selectionBlob);try{if(sb.width!==width||sb.height!==height)throw Error('Selección de tamaño incorrecto.');ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(sb,0,0,c.width,c.height);const a=ctx.getImageData(0,0,c.width,c.height).data;selection=Uint8Array.from({length:c.width*c.height},(_,i)=>a[i*4+3]);if(!selection.some(x=>x>0))throw Error('La selección está vacía.');}finally{sb.close()}}src={blob,key,names,state,width,height,scale,proxy,selectionBlob,selection};previewImage=null;$('doc').textContent=(key?key.name:'Archivo local')+' · '+width+' × '+height+' px';$('origin').textContent=names?.join(' + ')||'Archivo local';$('detail').textContent='Vista auxiliar · '+(width*height/1e6).toFixed(1)+' MP · '+(scale<1?'aproximada':'resolución original');if(key?.dpi)byTool[tool].dpi=key.dpi;changed();
  }finally{bmp.close()}
 }
 function restoreStoreKey(key){return 'nerditos-v2-preview-'+key.source+'|'+key.name+'|'+key.w+'x'+key.h}
@@ -58,9 +63,9 @@ async function sync({edit=null,manual=false}={}){
  await clearPreview();let state=await readDocument(bridge);if(!state){src=null;doc=null;$('doc').textContent='Sin documento';$('origin').textContent='Abre un PSD o PNG en Photopea.';status('Esperando documento.');return;}
  doc=state;const recovered=findPreview(state.key);if(recovered){previewRecord=recovered;await clearPreview();state=await readDocument(bridge,state.key);doc=state}
  const orphan=state.layers.find(l=>l.name.startsWith('NERDITOS | PREVIEW |'));if(orphan){src=null;throw Error('Hay una vista previa de otra sesión. Ocúltala y activa el origen manualmente antes de sincronizar.')}
- const indices=edit?resolveSources(state,edit.names):sourceIndices(state,$('source').value);
+ const selected=edit?!!edit.selection:$('source').value==='selection';const indices=edit?resolveSources(state,edit.names):sourceIndices(state,selected?'active':$('source').value);
  const names=indices.map(i=>state.layers[i].name);if(new Set(names).size!==names.length||names.some(n=>state.layers.filter(l=>l.name===n).length!==1))throw Error('Los nombres del origen están repetidos. Renombra las capas seleccionadas para poder identificarlas sin riesgo.');
- status('Leyendo origen…');const blob=await capture(bridge,state,indices);await readBlob(blob,state.key,names,state);history(state);status(edit?'Parámetros recuperados. Ajusta y crea una nueva versión.':'Documento vinculado. Elige una herramienta.');log('Origen: '+names.join(' + ')+' · '+state.key.w+'×'+state.key.h);
+ status('Leyendo origen…');let selectionBlob=null;if(selected){if(edit?.selectionKey){try{selectionBlob=await selectionSnapshot(edit.selectionKey)}catch(e){log('No se pudo recuperar selección: '+e.message)}}if(!selectionBlob)selectionBlob=await captureSelection(bridge,state);}const blob=await capture(bridge,state,indices);await readBlob(blob,state.key,names,state,selectionBlob);history(state);status(edit?(selected?'Parámetros recuperados. Región guardada o selección actual de Photopea.':'Parámetros recuperados. Ajusta y crea una nueva versión.'):'Documento vinculado. Elige una herramienta.');log('Origen: '+names.join(' + ')+' · '+state.key.w+'×'+state.key.h);
  }catch(e){src=null;previewImage=null;$('doc').textContent='Sin origen vinculado';status(e.message);log(e.message)}
  finally{connecting=false;buttons();draw()}
 }
@@ -86,7 +91,13 @@ async function probe(original){
  const second=await task({kind:'verify',blob:await capture(bridge,sa,[idx]),options:initial});matchStats(expect,second);
  const exported=await capture(bridge,sa,null,'psd'),found=inspectLayerMasks(new Uint8Array(await exported.arrayBuffer())).find(l=>l.name===stage);
  if(!found?.hasMask)throw Error('Photopea transfirió píxeles, pero no conservó la máscara rasterizada.');
- log('Diagnóstico: alfa y canal de máscara conservados tras duplicar.');tested=true;
+ log('Diagnóstico: alfa y canal de máscara conservados tras duplicar.');
+ await groupAndVerify(bridge,a,stage,async(blob)=>matchStats(expect,await task({kind:'verify',blob,options:initial})));
+ const grouped=await readDocument(bridge,a),gp=await capture(bridge,grouped,null,'psd');if(!inspectLayerMasks(new Uint8Array(await gp.arrayBuffer())).some(l=>l.name==='Resultado RGB + mascara'&&l.hasMask))throw Error('La máscara no se conservó dentro del grupo.');log('Diagnóstico: grupo editable y máscara comprobados.');
+ if((await bridge.script(selectProbeScript(a))).value!==true)throw Error('No se pudo crear la selección de diagnóstico.');
+ const groupDoc=await readDocument(bridge,a),selection=await captureSelection(bridge,groupDoc);
+ const selExpected={w,h,...scan(stats(),Uint8Array.from({length:w*h},(_,i)=>i%4<2?255:0))};matchStats(selExpected,await task({kind:'verify',blob:selection,options:initial}));
+ log('Diagnóstico: selección de píxeles comprobada.');tested=true;
  }finally{if(b)await closeTest(bridge,original,b);if(a)await closeTest(bridge,original,a);}
 }
 
@@ -95,20 +106,20 @@ async function perform(isPreview=false){
  try{
   if(embedded)await clearPreview();
   let state=null;if(embedded){state=await readDocument(bridge,s.key);if(!state)throw Error('El documento ya no está abierto.');resolveSources(state,s.names);}
-  let probeError=null;if(embedded&&!tested){try{await probe(s.key)}catch(e){probeError=e;log('Prueba real: '+e.message);if(isPreview)throw e;}}status(isPreview?'Generando vista en lienzo…':'Generando PSD con máscara…');const result=await task({kind:'build',blob:s.blob,options:o,name});
+  let probeError=null;if(embedded&&!tested){try{await probe(s.key)}catch(e){probeError=e;log('Prueba real: '+e.message);if(isPreview)throw e;}}status(isPreview?'Generando vista en lienzo…':'Generando PSD con máscara…');const result=await task({kind:'build',blob:s.blob,options:o,name,selectionBlob:s.selectionBlob});
   if(!isPreview){lastResult={...result,name};log('PSD '+(result.psd.size/1048576).toFixed(2)+' MB · '+result.opaque+' opacos / '+result.partial+' parciales');}
   if(!embedded){status('PSD editable y PNG preparados.');return}if(probeError)throw Error('La prueba real de transferencia falló: '+probeError.message);
   const verify=async(blob,phase)=>{status('Verificando '+phase+'…');const actual=await task({kind:'verify',blob,options:o});try{matchStats(result,actual)}catch(e){throw Error(phase+': '+e.message)}};
-  const out=await insertMasked(bridge,{key:s.key,blob:result.psd,w:s.width,h:s.height,name,stage,verify,onPhase:status});stageCreated=true;
+  let out=await insertMasked(bridge,{key:s.key,blob:result.psd,w:s.width,h:s.height,name,stage,verify,onPhase:status});stageCreated=true;if(!isPreview)out=await groupAndVerify(bridge,s.key,stage,verify);
   const current=out.layers.map(l=>l.name);if(!s.names.every(n=>current.filter(x=>x===n).length===1))throw Error('El origen cambió durante la operación.');
   const hideNames=isPreview||$('hideSource').checked?[...s.names]:[];if(editing&&!isPreview)hideNames.push(editing.name);
   if(isPreview){const pName='NERDITOS | PREVIEW | '+id,originals=out.layers.filter(l=>hideNames.includes(l.name));previewRecord={key:s.key,name:pName,originals};savePreview(previewRecord);
    if((await bridge.script(finishScript(out,stage,pName,hideNames))).value!==true)throw Error('No se confirmó la vista previa.');stageCreated=false;status('Vista temporal en el lienzo. Ver original la retira.');
   }else{
    if((await bridge.script(finishScript(out,stage,name,hideNames))).value!==true)throw Error('No se confirmó la aplicación.');stageCreated=false;
-   const rec={name,names:s.names,options:o,key:s.key,created:Date.now(),previous:editing?.name||null};records[name]=rec;persist();lastApplied={key:s.key,name,originals:out.layers.filter(l=>hideNames.includes(l.name))};editing=rec;doc=await readDocument(bridge,s.key);history(doc);$('history').value=name;renderControls();status('Máscara aplicada · '+(result.partial?'conserva '+result.partial.toLocaleString()+' píxeles semitransparentes':'alfa binario verificado')+'.');log('Aplicado '+name);
+   const rec={name,names:s.names,options:o,key:s.key,selection:!!s.selectionBlob,created:Date.now(),previous:editing?.name||null};if(s.selectionBlob){try{rec.selectionKey=editing?.selectionKey||name;await selectionSnapshot(rec.selectionKey,s.selectionBlob)}catch(e){delete rec.selectionKey;log('Selección no guardada: '+e.message)}}records[name]=rec;persist();lastApplied={key:s.key,name,originals:out.layers.filter(l=>hideNames.includes(l.name))};editing=rec;doc=await readDocument(bridge,s.key);history(doc);$('history').value=name;renderControls();status('Máscara aplicada · '+(result.partial?'conserva '+result.partial.toLocaleString()+' píxeles semitransparentes':'alfa binario verificado')+'.');log('Aplicado '+name);
   }
- }catch(e){if(embedded){try{await bridge.script(removeNamedScript(s.key,stage));if(previewRecord)await clearPreview()}catch(recovery){log('Recuperación: '+recovery.message)}}status((isPreview?'Vista no aplicada: ':'No se aplicó: ')+e.message+(lastResult?' · PSD y PNG disponibles.':''));log(errorText);$('live').checked=false}
+ }catch(e){if(embedded){try{await bridge.script(removeNamedScript(s.key,stage));await bridge.script(removeNamedScript(s.key,stage+' GROUP'));if(previewRecord)await clearPreview()}catch(recovery){log('Recuperación: '+recovery.message)}}status((isPreview?'Vista no aplicada: ':'No se aplicó: ')+e.message+(lastResult?' · PSD y PNG disponibles.':''));log(errorText);$('live').checked=false}
  finally{setBusy(false);$('progress').hidden=true;buttons()}
 }
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000)}
@@ -120,7 +131,10 @@ $('reset').onclick=()=>{byTool[tool]={...initial,tool};changed()};$('original').
 $('preview').onclick=e=>{if(tool!=='color'||!src||busy)return;const c=$('preview'),r=c.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*c.width/r.width),y=Math.floor((e.clientY-r.top)*c.height/r.height),i=(y*src.proxy.width+x)*4,p=src.proxy.data;if(i>=0&&i+3<p.length&&p[i+3]){byTool[tool].fabric='#'+[p[i],p[i+1],p[i+2]].map(v=>v.toString(16).padStart(2,'0')).join('');changed()}};
 $('source').onchange=()=>{editing=null;$('history').value='';sync({manual:true})};$('sync').onclick=()=>{editing=null;$('history').value='';sync({manual:true})};
 $('file').onchange=async()=>{if($('file').files[0])try{await readBlob($('file').files[0],null,null,null);status('Archivo listo.')}catch(e){status(e.message)}};
-$('edit').onclick=()=>{const r=records[$('history').value];if(!r){editing=null;status('Selecciona una operación guardada.');return}editing=r;tool=r.options.tool;byTool[tool]=normalize(r.options);renderControls();sync({edit:r})};
+$('edit').onclick=()=>{const r=records[$('history').value];if(!r){editing=null;status('Selecciona una operación guardada.');return}editing=r;tool=r.options.tool;byTool[tool]=normalize(r.options);renderControls();if(r.selection)$('source').value='selection';sync({edit:r})};
+$('exportSettings').onclick=()=>download(new Blob([JSON.stringify({version:1,operations:Object.values(records)},null,2)],{type:'application/json'}),'nerditos-ajustes.json');
+$('importSettings').onclick=()=>$('settingsFile').click();
+$('settingsFile').onchange=async()=>{try{const data=JSON.parse(await $('settingsFile').files[0].text());if(data.version!==1||!Array.isArray(data.operations))throw Error('Archivo de ajustes inválido.');for(const r of data.operations){if(typeof r.name!=='string'||!r.name.startsWith('NERDITOS | ')||!Array.isArray(r.names)||!r.names.every(n=>typeof n==='string'))continue;records[r.name]={...r,options:normalize(r.options)}}persist();history(doc);status('Ajustes importados. Selecciona una operación.')}catch(e){status(e.message)}finally{$('settingsFile').value=''}};
 $('apply').onclick=()=>perform(false);$('canvasPreview').onclick=()=>perform(true);$('live').onchange=()=>{if($('live').checked&&src&&src.width*src.height>2000000){$('live').checked=false;status('Para diseños grandes usa Previsualizar en lienzo cuando estés listo.')}else changed()};
 $('restore').onclick=async()=>{if(!embedded||busy)return;setBusy(true);try{$('live').checked=false;clearTimeout(liveTimer);if(previewRecord)await clearPreview();else if(lastApplied){const state=await readDocument(bridge,lastApplied.key),flags=state.layers.map(l=>l.name===lastApplied.name?false:lastApplied.originals.find(x=>x.name===l.name)?.visible??l.visible);if((await bridge.script(visibilityScript(state,flags))).value!==true)throw Error('No se restauró el original.');lastApplied=null}status('Original visible.')}catch(e){status(e.message)}finally{setBusy(false)}};
 $('cancel').onclick=()=>task.cancel?.();$('savePSD').onclick=()=>{if(lastResult)download(lastResult.psd,lastResult.name.replaceAll('|','-')+'.psd')};$('savePNG').onclick=()=>{if(lastResult)download(lastResult.png,lastResult.name.replaceAll('|','-')+'.png')};

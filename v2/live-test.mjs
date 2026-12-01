@@ -1,0 +1,28 @@
+import {Bridge,readDocument,capture,insertMasked,groupAndVerify,selectProbeScript,captureSelection} from './adapter.mjs';
+import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
+import {maskTile,stats,scan,matchStats} from './domain.mjs';
+const origin='https://www.photopea.com',host=document.querySelector('iframe').contentWindow,logs=[];
+function log(s){logs.push(s);document.querySelector('pre').textContent=logs.join('\n')}
+async function pixels(blob){const b=await createImageBitmap(blob);const c=new OffscreenCanvas(b.width,b.height),ctx=c.getContext('2d');ctx.drawImage(b,0,0);const data=ctx.getImageData(0,0,b.width,b.height).data;const v={w:b.width,h:b.height,...scan(stats(),Uint8Array.from({length:b.width*b.height},(_,i)=>data[i*4+3]))};b.close();return v}
+function make(data,mask,w,h,name){const p=new MaskedPSD(w,h,name);p.push(data,mask);return new Blob(p.finish(),{type:'image/vnd.adobe.photoshop'})}
+try{
+ await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('Photopea did not report ready within 90 seconds')),90000);const on=e=>{if(e.source===host&&e.origin===origin&&e.data==='done'){clearTimeout(t);window.removeEventListener('message',on);resolve()}};window.addEventListener('message',on)});
+ const bridge=new Bridge(window,host,origin),w=4,h=4,data=new Uint8ClampedArray(w*h*4);
+ for(let i=0;i<w*h;i++){data[i*4]=i%4===0?0:220;data[i*4+1]=i%4===0?0:60;data[i*4+2]=i%4===0?0:90;data[i*4+3]=i%3===0?128:255}
+ const sourceMask=Uint8Array.from({length:w*h},(_,i)=>data[i*4+3]);
+ await bridge.call(await make(data,sourceMask,w,h,'NERDITOS Live Source').arrayBuffer());
+ const original=await readDocument(bridge);if(!original)throw Error('No source document');const key=original.key;
+ matchStats({w,h,...scan(stats(),sourceMask)},await pixels(await capture(bridge,original,[0])));log('PASS: source PSD alpha');
+ for(const tool of ['halftone','alpha','color']){
+  const name='NERDITOS Live '+tool,stage='PENDING '+tool,mask=maskTile(data,w,h,{tool,mode:'uniform',fabric:'#000000',tolerance:0,pitch:2,alphaMode:'strict'});
+  const expected={w,h,...scan(stats(),mask)};if(!expected.opaque&&!expected.partial)throw Error('Test fixture produced no pixels');
+  const verify=async b=>matchStats(expected,await pixels(b));
+  await insertMasked(bridge,{key,blob:make(data,mask,w,h,name),w,h,name,stage,verify,onPhase:log});
+  const grouped=await groupAndVerify(bridge,key,stage,verify);const bytes=await capture(bridge,grouped,null,'psd');
+  if(!inspectLayerMasks(new Uint8Array(await bytes.arrayBuffer())).some(l=>l.name==='Resultado RGB + mascara'&&l.hasMask))throw Error('Missing user mask for '+tool);
+  log('PASS: '+tool+' mask transfer and group');
+ }
+ await bridge.script(selectProbeScript(key));const s=await readDocument(bridge,key),sel=await captureSelection(bridge,s);
+ matchStats({w,h,...scan(stats(),Uint8Array.from({length:w*h},(_,i)=>i%4<2?255:0))},await pixels(sel));
+ log('PASS: arbitrary selection capture');window.__liveResult={ok:true,logs};
+}catch(e){log('FAIL: '+(e.message||String(e)));window.__liveResult={ok:false,logs,error:e.message||String(e)}}

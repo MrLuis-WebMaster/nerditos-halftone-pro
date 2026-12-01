@@ -2,7 +2,7 @@ import {Bridge,sameTarget,binaryInventoryScript,parseInventory,closeBinaryScript
 export {Bridge,sameTarget};
 const helpers='function layers(d){var a=[];for(var i=0;i<d.layers.length;i++)a.push({name:String(d.layers[i].name),visible:Boolean(d.layers[i].visible)});return a;} function exact(d,s){var a=layers(d);if(a.length!==s.length)throw Error("Las capas cambiaron durante la operación.");for(var i=0;i<a.length;i++)if(a[i].name!==s[i].name)throw Error("El orden de capas cambió durante la operación.");}';
 const js=JSON.stringify;
-export function readScript(key=null){return helpers+'if(!app.documents.length)return "";var d=app.activeDocument;'+(key?'if(!same(d,'+js(key)+'))throw Error("Cambiaste de documento.");':'')+'var k=info(d);k.dpi=Number(d.resolution)||300;var active=-1;for(var i=0;i<d.layers.length;i++)if(d.layers[i]===d.activeLayer)active=i;if(active<0&&d.activeLayer){var matches=0;for(var j=0;j<d.layers.length;j++)if(String(d.layers[j].name)===String(d.activeLayer.name)){active=j;matches++;}if(matches!==1)active=-1;}return JSON.stringify({key:k,layers:layers(d),active:active});'}
+export function readScript(key=null){return helpers+'if(!app.documents.length)return "";var d=app.activeDocument;'+(key?'if(!same(d,'+js(key)+'))throw Error("Cambiaste de documento.");':'')+'var k=info(d);k.dpi=Number(d.resolution)||300;var active=-1;for(var i=0;i<d.layers.length;i++)if(d.layers[i]===d.activeLayer)active=i;if(active<0&&d.activeLayer){var matches=0;for(var j=0;j<d.layers.length;j++)if(String(d.layers[j].name)===String(d.activeLayer.name)){active=j;matches++;}if(matches!==1)active=-1;}if(active<0&&d.activeLayer){var found=-1,count=0;for(var j=0;j<d.layers.length;j++){var g=d.layers[j];if(g.layers&&g.layers.length){for(var t=0;t<g.layers.length;t++)if(g.layers[t]===d.activeLayer){found=j;count++;}}}if(count===1)active=found;}return JSON.stringify({key:k,layers:layers(d),active:active});'}
 export function parseDocument(value){
  if(value==='')return null;let s;try{s=JSON.parse(value)}catch{throw Error('Photopea no confirmó el documento activo.')}
  if(!s?.key||!Number.isFinite(s.key.w)||!Number.isFinite(s.key.h)||!Array.isArray(s.layers)||!s.layers.length||s.layers.some(l=>typeof l.name!=='string'||typeof l.visible!=='boolean'))throw Error('Photopea devolvió un documento inválido.');
@@ -53,3 +53,34 @@ export async function openMaskedTest(bridge,key,blob,w,h,name){
  throw Error('El editor no confirmó el documento de diagnóstico.');
 }
 export async function closeTest(bridge,original,temp){if((await bridge.script(closeBinaryScript(original,temp))).value!==true)throw Error('No se confirmó el cierre del documento de diagnóstico.');}
+
+export function groupStageScript(key,stage){
+ return 'var d=find('+js(key)+'),n='+js(stage)+',gname=n+" GROUP",out=null;for(var i=0;i<d.layers.length;i++){if(String(d.layers[i].name)===gname)throw Error("Ya existe un grupo pendiente.");if(String(d.layers[i].name)===n)out=d.layers[i];}if(!out)throw Error("No hay capa pendiente.");var group=d.layerSets.add();group.name=gname;out.move(group,ElementPlacement.INSIDE);if(group.layers.length!==1||String(group.layers[0].name)!==n)throw Error("No se pudo organizar la máscara en un grupo.");group.layers[0].name="Resultado RGB + mascara";group.name=n;group.visible=true;d.activeLayer=group.layers[0];return true;';
+}
+export function selectProbeScript(key){
+ return 'var d=find('+js(key)+');app.activeDocument=d;d.selection.select([[0,0],[2,0],[2,4],[0,4]],SelectionType.REPLACE,0,false);return true;';
+}
+export function selectionLayerScript(state,name){
+ return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+';if(!same(app.activeDocument,info(d)))throw Error("Cambiaste de documento.");exact(d,s);var b=d.selection.bounds;if(!b||b.length!==4||Number(b[2])<=Number(b[0])||Number(b[3])<=Number(b[1]))throw Error("Haz una selección de píxeles antes de continuar.");var l=d.artLayers.add();l.name='+js(name)+';d.activeLayer=l;var white=new SolidColor();white.rgb.red=255;white.rgb.green=255;white.rgb.blue=255;d.selection.fill(white,ColorBlendMode.NORMAL,100,false);return true;';
+}
+export function restoreActiveScript(state){
+ return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+';exact(d,s);var i='+state.active+';if(i>=0&&i<d.layers.length)d.activeLayer=d.layers[i];return true;';
+}
+export async function captureSelection(bridge,state){
+ const name='NERDITOS | SELECTION | '+Math.random().toString(36).slice(2,12);
+ try{
+  if((await bridge.script(selectionLayerScript(state,name))).value!==true)throw Error('Photopea no confirmó la selección.');
+  const current=await readDocument(bridge,state.key),idx=current.layers.findIndex(l=>l.name===name);if(idx<0)throw Error('No se encontró la selección temporal.');
+  return await capture(bridge,current,[idx]);
+ }finally{
+  await bridge.script(removeNamedScript(state.key,name));
+  await bridge.script(restoreActiveScript(state));
+ }
+}
+export async function groupAndVerify(bridge,key,stage,verify){
+ if((await bridge.script(groupStageScript(key,stage))).value!==true)throw Error('Photopea no confirmó el grupo.');
+ const state=await readDocument(bridge,key),idx=state.layers.findIndex(l=>l.name===stage);
+ if(idx<0)throw Error('No se encontró el grupo pendiente.');
+ await verify(await capture(bridge,state,[idx]),'Grupo de operación');
+ return state;
+}
