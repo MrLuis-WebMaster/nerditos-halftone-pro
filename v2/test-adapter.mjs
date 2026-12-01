@@ -1,9 +1,9 @@
-import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript} from './adapter.mjs';
+import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument} from './adapter.mjs';
 let checks=0;const check=x=>{if(!x)throw Error('Adapter check '+(checks+1));checks++};
 const state={key:{name:'x',source:'s',w:10,h:20},layers:[{name:'Top',visible:true},{name:'Hidden',visible:false}],active:0};
 check(sourceIndices(state,'active')[0]===0);check(String(sourceIndices(state,'visible'))==='0');check(String(resolveSources(state,['Hidden','Top']))==='1,0');
 let bad=false;try{parseDocument(null)}catch{bad=true}check(bad);bad=false;try{resolveSources({...state,layers:[...state.layers,{name:'Top',visible:true}]},['Top'])}catch{bad=true}check(bad);
-const orig={name:'Top',visible:true},hidden={name:'Hidden',visible:false},d={...state.key,width:10,height:20,layers:[orig,hidden],activeLayer:orig};const app={documents:[d],activeDocument:d};function info(d){return {name:d.name,source:d.source,w:d.width,h:d.height}}function same(d,k){const x=info(d);return x.name===k.name&&x.source===k.source&&x.w===k.w&&x.h===k.h}function find(k){const x=app.documents.filter(d=>same(d,k));if(x.length!==1)throw Error('ambiguous');return x[0]}function run(body){return new Function('app','info','same','find','ElementPlacement',body)(app,info,same,find,{PLACEATBEGINNING:0,INSIDE:1})}
+const orig={name:'Top',visible:true},hidden={name:'Hidden',visible:false},d={...state.key,width:10,height:20,layers:[orig,hidden],activeLayer:orig};const app={documents:[d],activeDocument:d};function info(d){return {name:d.name,source:d.source,w:d.width,h:d.height}}function same(d,k){const x=info(d);return x.name===k.name&&x.source===k.source&&x.w===k.w&&x.h===k.h}function find(k){const x=app.documents.filter(d=>same(d,k));if(x.length!==1)throw Error('ambiguous');return x[0]}function run(body){return new Function('app','info','same','find','ElementPlacement','SaveOptions',body)(app,info,same,find,{PLACEATBEGINNING:0,INSIDE:1},{DONOTSAVECHANGES:0})}
 check(parseDocument(run(readScript())).active===0);
 run(visibilityScript(state,[false,true]));check(!orig.visible&&hidden.visible);run(visibilityScript(state,[true,false]));check(orig.visible&&!hidden.visible);
 const temp={name:'tmp',source:'t',width:10,height:20,layers:[]};const layer={name:'NERDITOS | Test | 1',visible:true,duplicate(target){const c={name:this.name,visible:true,mask:true,remove(){target.layers.splice(target.layers.indexOf(c),1)}};target.layers.unshift(c);return c}};temp.layers=[layer];app.documents.push(temp);app.activeDocument=temp;const tempKey=info(temp);
@@ -15,3 +15,16 @@ const result={name:'pending',visible:true,move(g){d.layers.splice(d.layers.index
 d.layers.unshift(result);d.layerSets={add(){const g={name:'Group',visible:true,layers:[]};d.layers.unshift(g);return g}};
 run(groupStageScript(state.key,'pending'));check(d.layers[0].name==='pending'&&d.layers[0].layers[0].name==='Resultado RGB + mascara');check(d.layers.includes(orig)&&orig.visible);
 console.log(checks+' checks including group lifecycle');
+
+const extra={name:'user.psd',source:'user',width:10,height:20,layers:[{name:'Other',visible:true}],close(){throw Error('User document must never close')}};
+let closed=0;
+temp.close=function(){closed++;app.documents.splice(app.documents.indexOf(this),1)};
+app.documents.push(extra);
+run(cleanupTransferScript(state.key,[state.key],10,20,layer.name,null));
+check(closed===1&&app.documents.includes(d)&&app.documents.includes(extra)&&app.activeDocument===d);
+run(cleanupTransferScript(state.key,[state.key],10,20,layer.name,null));check(closed===1);
+const old={name:'old.psd',source:'old',width:10,height:20,layers:[{name:layer.name}],close(){throw Error('Pre-existing document must never close')}};
+app.documents.push(old);run(cleanupTransferScript(state.key,[state.key,info(old)],10,20,layer.name,null));check(app.documents.includes(old));
+check(isDiagnosticDocument({key:{w:4,h:4},layers:[{name:'NERDITOS probe A abc123'}]}));
+check(!isDiagnosticDocument({key:{w:100,h:4},layers:[{name:'NERDITOS probe A abc123'}]}));
+console.log(checks+' checks including temporary-tab ownership and cleanup');

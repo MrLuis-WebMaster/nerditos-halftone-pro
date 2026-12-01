@@ -26,21 +26,32 @@ export function sourceIndices(state,mode){
 }
 export function resolveSources(state,names){const out=[];for(const n of names){const hits=state.layers.flatMap((l,i)=>l.name===n?[i]:[]);if(hits.length!==1)throw Error('El origen cambió o tiene nombres repetidos. Selecciona el origen y crea una nueva operación.');out.push(hits[0])}if(!out.length)throw Error('No se encontró el origen.');return out;}
 export function claimScript(before,w,h,name){return 'var old='+js(before)+',a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i],known=false;for(var j=0;j<old.length;j++)if(same(d,old[j]))known=true;if(!known)a.push(d);}if(a.length===0&&app.documents.length===old.length)return "WAIT";if(a.length!==1||app.documents.length!==old.length+1)throw Error("Se abrió una pestaña no identificada.");var d=a[0];if(!same(app.activeDocument,info(d))||Number(d.width)!=='+w+'||Number(d.height)!=='+h+'||d.layers.length!==1||String(d.layers[0].name)!=='+js(name)+')throw Error("El PSD auxiliar no coincide con la operación.");return JSON.stringify(info(d));'}
-export function duplicateScript(target,temp,name,stage){return helpers+'var d=find('+js(target)+'),s=find('+js(temp)+');if(!same(app.activeDocument,info(s)))throw Error("El PSD auxiliar no está activo.");if(s.layers.length!==1||String(s.layers[0].name)!=='+js(name)+')throw Error("Capa auxiliar inválida.");for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)==='+js(stage)+')throw Error("Ya existe una capa pendiente.");s.activeLayer=s.layers[0];var count=d.layers.length;s.layers[0].duplicate(d,ElementPlacement.PLACEATBEGINNING);app.activeDocument=d;if(d.layers.length!==count+1)throw Error("Photopea no duplicó la capa en el nivel superior.");var out=d.layers[0];if(String(out.name)!=='+js(name)+'&&String(out.name)!=='+js(name+' copy')+')throw Error("No se pudo identificar la copia. No se ocultaron originales.");out.name='+js(stage)+';out.visible=true;d.activeLayer=out;return true;'}
+export function duplicateScript(target,temp,name,stage){return helpers+'var d=find('+js(target)+'),s=find('+js(temp)+');if(!same(app.activeDocument,info(s)))throw Error("El PSD auxiliar no está activo.");if(s.layers.length!==1||String(s.layers[0].name)!=='+js(name)+')throw Error("Capa auxiliar inválida.");for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)==='+js(stage)+'||String(d.layers[i].name)==='+js(name)+'||String(d.layers[i].name)==='+js(name+' copy')+')throw Error("Ya existe una capa con el identificador de esta operación.");s.activeLayer=s.layers[0];var count=d.layers.length;s.layers[0].duplicate(d,ElementPlacement.PLACEATBEGINNING);app.activeDocument=d;if(d.layers.length!==count+1)throw Error("Photopea no duplicó la capa en el nivel superior.");var copies=[];for(var i=0;i<d.layers.length;i++){var l=d.layers[i];if(String(l.name)==='+js(name)+'||String(l.name)==='+js(name+' copy')+')copies.push(l);}if(copies.length!==1)throw Error("No se pudo identificar la copia. No se ocultaron originales.");var out=copies[0];out.name='+js(stage)+';out.visible=true;d.activeLayer=out;return true;'}
 export function removeNamedScript(key,name){return 'var d=find('+js(key)+'),a=[];for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)==='+js(name)+')a.push(d.layers[i]);if(a.length>1)throw Error("Nombre de capa ambiguo.");if(a.length===1)a[0].remove();return true;'}
 export function finishScript(state,stage,name,hideNames){return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+';if(!same(app.activeDocument,info(d)))throw Error("Cambiaste de documento.");exact(d,s);var n='+js(stage)+',found=null,hide='+js(hideNames)+';for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)===n)found=d.layers[i];if(!found)throw Error("No hay resultado pendiente.");var saved=layers(d);try{for(var i=0;i<d.layers.length;i++){var l=d.layers[i];if(l!==found&&hide.indexOf(String(l.name))>=0)l.visible=false;}found.name='+js(name)+';found.visible=true;d.activeLayer=found;}catch(e){for(var i=0;i<saved.length;i++)d.layers[i].visible=saved[i].visible;found.name=n;throw e;}return true;'}
 export function restorePreviewScript(key,previewName,originals){return 'var d=find('+js(key)+'),p='+js(previewName)+',s='+js(originals)+';var found=null;for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)===p){if(found)throw Error("Vista previa ambigua.");found=d.layers[i];}if(!found)return true;for(var j=0;j<s.length;j++){var a=[];for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)===s[j].name)a.push(d.layers[i]);if(a.length!==1)throw Error("El origen cambió. Recupera la visibilidad manualmente.");a[0].visible=s[j].visible;}found.remove();return true;'}
+// Close only a document owned by this operation. An unclaimed document must
+// match a unique generated layer name, dimensions, and not exist in inventory.
+export function cleanupTransferScript(target,before,w,h,name,temp=null){
+ return 'var original=find('+js(target)+'),old='+js(before)+',t='+js(temp)+',owned=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i],known=false;for(var j=0;j<old.length;j++)if(same(d,old[j]))known=true;if(known||same(d,info(original)))continue;if(t?same(d,t):(Number(d.width)==='+w+'&&Number(d.height)==='+h+'&&d.layers.length===1&&String(d.layers[0].name)==='+js(name)+'))owned.push(d);}if(owned.length>1)throw Error("Hay documentos auxiliares ambiguos; no se cerraron.");if(owned.length===1){var aux=owned[0],k=info(aux);app.activeDocument=aux;aux.close(SaveOptions.DONOTSAVECHANGES);for(var i=0;i<app.documents.length;i++)if(same(app.documents[i],k))throw Error("El editor no cerró el documento auxiliar.");}app.activeDocument=original;return true;';
+}
+export async function cleanupTransfer(bridge,target,before,w,h,name,temp=null){
+ const r=await bridge.script(cleanupTransferScript(target,before,w,h,name,temp));
+ if(r.value!==true)throw Error('No se confirmó el cierre del PSD temporal. Vuelve a tu diseño original.');
+}
 export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhase=()=>{}}){
- const before=parseInventory((await bridge.script(binaryInventoryScript(key))).value);let temp=null,inserted=false;
+ const before=parseInventory((await bridge.script(binaryInventoryScript(key))).value);let temp=null,inserted=false,attempted=false;
  try{
-  onPhase('Abriendo PSD con máscara editable…');await bridge.call(await blob.arrayBuffer());
+  onPhase('Transfiriendo máscara al diseño…');attempted=true;await bridge.call(await blob.arrayBuffer());
   for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];break;}
   if(!temp)throw Error('Photopea no confirmó el PSD auxiliar.');
-  onPhase('Verificando el PSD auxiliar…');const ts=await readDocument(bridge,temp);await verify(await capture(bridge,ts,[0]),'PSD auxiliar');
+  onPhase('Verificando máscara antes de transferir…');const ts=await readDocument(bridge,temp);await verify(await capture(bridge,ts,[0]),'PSD auxiliar');
   onPhase('Duplicando la capa con su máscara…');
   if((await bridge.script(duplicateScript(key,temp,name,stage))).value!==true)throw Error('Photopea no confirmó la duplicación.');
   inserted=true;
- }finally{if(temp){const closed=await bridge.script(closeBinaryScript(key,temp));if(closed.value!==true)throw Error('No se confirmó el cierre del PSD auxiliar.');}}
+ }finally{
+  if(attempted)await cleanupTransfer(bridge,key,before,w,h,name,temp);
+ }
  if(!inserted)throw Error('No se insertó la capa.');
  onPhase('Verificando la capa dentro del original…');const ds=await readDocument(bridge,key),idx=ds.layers.findIndex(l=>l.name===stage);
  if(idx<0)throw Error('No se encontró la capa pendiente.');
@@ -48,11 +59,19 @@ export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhas
 }
 
 export async function openMaskedTest(bridge,key,blob,w,h,name){
- const before=parseInventory((await bridge.script(binaryInventoryScript(key))).value);await bridge.call(await blob.arrayBuffer());
- for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}return parseInventory('['+v+']')[0];}
- throw Error('El editor no confirmó el documento de diagnóstico.');
+ const before=parseInventory((await bridge.script(binaryInventoryScript(key))).value);let temp=null;
+ try{
+  await bridge.call(await blob.arrayBuffer());
+  for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];return temp;}
+  throw Error('El editor no confirmó el documento de diagnóstico.');
+ }catch(e){await cleanupTransfer(bridge,key,before,w,h,name,temp);throw e;}
 }
-export async function closeTest(bridge,original,temp){if((await bridge.script(closeBinaryScript(original,temp))).value!==true)throw Error('No se confirmó el cierre del documento de diagnóstico.');}
+export async function closeTest(bridge,original,temp){
+ await cleanupTransfer(bridge,original,[original],temp.w,temp.h,'',temp);
+}
+export function isDiagnosticDocument(state){
+ return !!state&&state.key.w===4&&state.key.h===4&&state.layers.some(l=>/^NERDITOS probe [AB] [a-z0-9]+$/.test(l.name));
+}
 
 export function groupStageScript(key,stage){
  return 'var d=find('+js(key)+'),n='+js(stage)+',gname=n+" GROUP",out=null;for(var i=0;i<d.layers.length;i++){if(String(d.layers[i].name)===gname)throw Error("Ya existe un grupo pendiente.");if(String(d.layers[i].name)===n)out=d.layers[i];}if(!out)throw Error("No hay capa pendiente.");var group=d.layerSets.add();group.name=gname;out.move(group,ElementPlacement.INSIDE);if(group.layers.length!==1||String(group.layers[0].name)!==n)throw Error("No se pudo organizar la máscara en un grupo.");group.layers[0].name="Resultado RGB + mascara";group.name=n;group.visible=true;d.activeLayer=group.layers[0];return true;';

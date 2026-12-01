@@ -1,11 +1,11 @@
 import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
 import {initial,normalize,presets,label,matchStats,stats,scan} from './domain.mjs';
-import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,openMaskedTest,closeTest,duplicateScript,captureSelection,groupAndVerify,selectProbeScript} from './adapter.mjs';
+import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,openMaskedTest,closeTest,duplicateScript,captureSelection,groupAndVerify,selectProbeScript,isDiagnosticDocument} from './adapter.mjs?rev=211';
 const $=id=>document.getElementById(id),embedded=parent!==window,origin=(()=>{try{const o=new URL(document.referrer).origin;return ['https://www.photopea.com','https://photopea.com'].includes(o)?o:'https://www.photopea.com'}catch{return 'https://www.photopea.com'}})(),bridge=embedded?new Bridge(window,parent,origin):null;
 const titles={halftone:'Semitonos',alpha:'Borrar semitransparencias',color:'Borrar color'},actions={halftone:'Aplicar semitonos',alpha:'Borrar semitransparencias',color:'Borrar color seleccionado'};
 const byTool=Object.fromEntries(Object.keys(titles).map(t=>[t,{...initial,tool:t}]));let tool='halftone',src=null,doc=null,busy=false,previewWorker=null,activeWorker=null,previewTimer=null,liveTimer=null,revision=0,previewImage=null,showOriginal=false,previewRecord=null,lastResult=null,editing=null,lastApplied=null,sourceMode='active',errorText='',connecting=false;
 function loadStore(){try{return JSON.parse(localStorage.getItem('nerditos-v2-operations')||'{}')||{}}catch{return {}}}
-let tested=false;let records=loadStore();
+let records=loadStore();
 function selectionDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('nerditos-dtf-v2',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('selections'))q.result.createObjectStore('selections')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
 async function selectionSnapshot(key,blob){
  const db=await selectionDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('selections',blob?'readwrite':'readonly'),store=tx.objectStore('selections'),r=blob?store.put(blob,key):store.get(key);tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('No se guardó la selección'))})}finally{db.close()}
@@ -61,7 +61,7 @@ async function clearPreview(){
 async function sync({edit=null,manual=false}={}){
  if(!embedded||busy||connecting)return;connecting=true;buttons();clearTimeout(liveTimer);try{
  await clearPreview();let state=await readDocument(bridge);if(!state){src=null;doc=null;$('doc').textContent='Sin documento';$('origin').textContent='Abre un PSD o PNG en Photopea.';status('Esperando documento.');return;}
- doc=state;const recovered=findPreview(state.key);if(recovered){previewRecord=recovered;await clearPreview();state=await readDocument(bridge,state.key);doc=state}
+ if(isDiagnosticDocument(state)){src=null;doc=null;throw Error('Este es un PSD de diagnóstico de la versión anterior. Cierra esa pestaña sin guardar y vuelve a tu diseño.');}doc=state;const recovered=findPreview(state.key);if(recovered){previewRecord=recovered;await clearPreview();state=await readDocument(bridge,state.key);doc=state}
  const orphan=state.layers.find(l=>l.name.startsWith('NERDITOS | PREVIEW |'));if(orphan){src=null;throw Error('Hay una vista previa de otra sesión. Ocúltala y activa el origen manualmente antes de sincronizar.')}
  const selected=edit?!!edit.selection:$('source').value==='selection';const indices=edit?resolveSources(state,edit.names):sourceIndices(state,selected?'active':$('source').value);
  const names=indices.map(i=>state.layers[i].name);if(new Set(names).size!==names.length||names.some(n=>state.layers.filter(l=>l.name===n).length!==1))throw Error('Los nombres del origen están repetidos. Renombra las capas seleccionadas para poder identificarlas sin riesgo.');
@@ -97,8 +97,8 @@ async function probe(original){
  if((await bridge.script(selectProbeScript(a))).value!==true)throw Error('No se pudo crear la selección de diagnóstico.');
  const groupDoc=await readDocument(bridge,a),selection=await captureSelection(bridge,groupDoc);
  const selExpected={w,h,...scan(stats(),Uint8Array.from({length:w*h},(_,i)=>i%4<2?255:0))};matchStats(selExpected,await task({kind:'verify',blob:selection,options:initial}));
- log('Diagnóstico: selección de píxeles comprobada.');tested=true;
- }finally{if(b)await closeTest(bridge,original,b);if(a)await closeTest(bridge,original,a);}
+ log('Diagnóstico: selección de píxeles comprobada.');
+ }finally{let cleanupErrors=[];for(const tmp of [b,a]){if(tmp)try{await closeTest(bridge,original,tmp)}catch(e){cleanupErrors.push(e.message)}}if(cleanupErrors.length)throw Error('Diagnóstico: '+cleanupErrors.join(' / '));}
 }
 
 async function perform(isPreview=false){
@@ -106,9 +106,9 @@ async function perform(isPreview=false){
  try{
   if(embedded)await clearPreview();
   let state=null;if(embedded){state=await readDocument(bridge,s.key);if(!state)throw Error('El documento ya no está abierto.');resolveSources(state,s.names);}
-  let probeError=null;if(embedded&&!tested){try{await probe(s.key)}catch(e){probeError=e;log('Prueba real: '+e.message);if(isPreview)throw e;}}status(isPreview?'Generando vista en lienzo…':'Generando PSD con máscara…');const result=await task({kind:'build',blob:s.blob,options:o,name,selectionBlob:s.selectionBlob});
+  status(isPreview?'Generando vista en lienzo…':'Generando PSD con máscara…');const result=await task({kind:'build',blob:s.blob,options:o,name,selectionBlob:s.selectionBlob});
   if(!isPreview){lastResult={...result,name};log('PSD '+(result.psd.size/1048576).toFixed(2)+' MB · '+result.opaque+' opacos / '+result.partial+' parciales');}
-  if(!embedded){status('PSD editable y PNG preparados.');return}if(probeError)throw Error('La prueba real de transferencia falló: '+probeError.message);
+  if(!embedded){status('PSD editable y PNG preparados.');return}
   const verify=async(blob,phase)=>{status('Verificando '+phase+'…');const actual=await task({kind:'verify',blob,options:o});try{matchStats(result,actual)}catch(e){throw Error(phase+': '+e.message)}};
   let out=await insertMasked(bridge,{key:s.key,blob:result.psd,w:s.width,h:s.height,name,stage,verify,onPhase:status});stageCreated=true;if(!isPreview)out=await groupAndVerify(bridge,s.key,stage,verify);
   const current=out.layers.map(l=>l.name);if(!s.names.every(n=>current.filter(x=>x===n).length===1))throw Error('El origen cambió durante la operación.');
@@ -139,4 +139,4 @@ $('apply').onclick=()=>perform(false);$('canvasPreview').onclick=()=>perform(tru
 $('restore').onclick=async()=>{if(!embedded||busy)return;setBusy(true);try{$('live').checked=false;clearTimeout(liveTimer);if(previewRecord)await clearPreview();else if(lastApplied){const state=await readDocument(bridge,lastApplied.key),flags=state.layers.map(l=>l.name===lastApplied.name?false:lastApplied.originals.find(x=>x.name===l.name)?.visible??l.visible);if((await bridge.script(visibilityScript(state,flags))).value!==true)throw Error('No se restauró el original.');lastApplied=null}status('Original visible.')}catch(e){status(e.message)}finally{setBusy(false)}};
 $('cancel').onclick=()=>task.cancel?.();$('savePSD').onclick=()=>{if(lastResult)download(lastResult.psd,lastResult.name.replaceAll('|','-')+'.psd')};$('savePNG').onclick=()=>{if(lastResult)download(lastResult.png,lastResult.name.replaceAll('|','-')+'.png')};
 $('diagnostic').onclick=async()=>{if(!embedded){log('Modo independiente');return}setBusy(true);try{const s=await readDocument(bridge);log(JSON.stringify(s,null,2));if(s){await probe(s.key);status('Prueba real superada: alfa y máscara transferidos.')}else status('No hay documento abierto.')}catch(e){log(e.message);status(e.message)}finally{setBusy(false)}};
-renderControls();if(embedded){setTimeout(()=>sync(),300);setInterval(async()=>{if(busy||connecting||previewRecord||document.hidden||bridge.pending||bridge.broken)return;connecting=true;let s;try{s=await readDocument(bridge)}catch(e){log(e.message)}finally{connecting=false}if(s&&!sameTarget(s.key,doc?.key)){editing=null;lastApplied=null;sync()}else if(!s&&doc){src=null;doc=null;buttons();draw();$('doc').textContent='Sin documento';}},2200);window.addEventListener('pagehide',()=>{if(previewRecord&&!bridge.pending&&!busy)bridge.script(restorePreviewScript(previewRecord.key,previewRecord.name,previewRecord.originals)).catch(()=>{})})}else{$('doc').textContent='Modo independiente';$('origin').textContent='Carga un PNG, JPEG o WebP para generar un PSD editable.';$('source').hidden=true;$('sync').hidden=true;$('live').parentElement.hidden=true;$('canvasPreview').hidden=true;$('edit').hidden=true;$('history').hidden=true;$('hideSource').parentElement.hidden=true;$('restore').hidden=true;status('Selecciona un archivo.');buttons()}
+renderControls();if(embedded){setTimeout(()=>sync(),300);setInterval(async()=>{if(busy||connecting||previewRecord||document.hidden||bridge.pending||bridge.broken)return;connecting=true;let s;try{s=await readDocument(bridge)}catch(e){log(e.message)}finally{connecting=false}if(isDiagnosticDocument(s)){src=null;buttons();draw();$('doc').textContent='Documento de diagnóstico';return;}if(s&&!sameTarget(s.key,doc?.key)){editing=null;lastApplied=null;sync()}else if(!s&&doc){src=null;doc=null;buttons();draw();$('doc').textContent='Sin documento';}},2200);window.addEventListener('pagehide',()=>{if(previewRecord&&!bridge.pending&&!busy)bridge.script(restorePreviewScript(previewRecord.key,previewRecord.name,previewRecord.originals)).catch(()=>{})})}else{$('doc').textContent='Modo independiente';$('origin').textContent='Carga un PNG, JPEG o WebP para generar un PSD editable.';$('source').hidden=true;$('sync').hidden=true;$('live').parentElement.hidden=true;$('canvasPreview').hidden=true;$('edit').hidden=true;$('history').hidden=true;$('hideSource').parentElement.hidden=true;$('restore').hidden=true;status('Selecciona un archivo.');buttons()}
