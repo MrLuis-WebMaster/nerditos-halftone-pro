@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import {render,defaults} from './engine.mjs';
+const w=128,h=128,fill=(rgb,a)=>{const d=new Uint8ClampedArray(w*h*4);for(let i=0;i<d.length;i+=4)d.set([...rgb,a],i);return d;};const go=(d,o={})=>render(d,w,h,{...defaults,...o});
+let checks=0;const check=(v)=>{assert.ok(v);checks++};
+for(const color of [[255,255,255],[0,0,0],[255,0,0],[0,255,0],[0,0,255],[77,83,192]])for(const shape of ['round','square','ellipse','diamond','line']){const d=fill(color,128),r=go(d,{shape});check(r.data.length===d.length);check(r.opaque>w*h*.35&&r.opaque<w*h*.65);check(r.data.every((v,i)=>i%4!==3||v===0||v===255));check(r.data.every((v,i)=>i%4===3||r.data[i-i%4+3]===0||v===color[i%4]));check(go(d,{shape,alphaMode:'strict'}).opaque===0);check(go(d,{shape,alphaMode:'threshold',cutoff:127}).opaque===w*h);}
+for(const hex of ['#000000','#ffffff','#ff0000','#00ff00','#0000ff']){const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));check(go(fill(c,255),{mode:'fabric',fabric:hex}).opaque===0);}
+check(go(fill([1,2,3],0)).opaque===0);check(go(fill([1,2,3],255)).opaque===w*h);check(go(fill([1,2,3],100),{cutoff:120}).opaque===0);const a=go(fill([90,120,160],128),{pitch:5}).data,b=go(fill([90,120,160],128),{pitch:19}).data;check(a.some((v,i)=>v!==b[i]));console.log(checks+' checks passed');
