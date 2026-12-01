@@ -1,4 +1,4 @@
-import {PREFIX,PREVIEW,STAGE,FINAL,PRESETS,preset,activeScript,sameTarget,importScript,cleanupScript,placeScript,finishPlaceScript,removeScript,verifyScript,commitScript,checkResult,wrap,prepareCaptureScript,prepareVerifyScript,captureScript,restoreCaptureScript,recoverScript} from './photopea-v16.mjs';
+import {PREFIX,PREVIEW,STAGE,FINAL,PRESETS,preset,activeScript,sameTarget,importScript,cleanupScript,placeScript,finishPlaceScript,removeScript,verifyScript,commitScript,checkResult,wrap,prepareCaptureScript,prepareVerifyScript,captureScript,restoreCaptureScript,recoverScript,readCaptureStateScript,parseCaptureState,isolateCaptureScript,captureWithState} from './photopea-v161.mjs';
 let checks=0;const check=x=>{if(!x)throw Error('Check '+(checks+1)+' failed');checks++};
 const d={name:'design.psd',source:'local,1,design.psd',width:4000,height:6000,layers:[],saveToOE(){this.exported=this.layers.filter(x=>x.visible).map(x=>x.name)}};
 function layer(name,visible=true,bounds=[0,0,4000,6000]){return {name,visible,bounds:[...bounds],resize(x,y){let b=this.bounds;this.bounds=[b[0],b[1],b[0]+(b[2]-b[0])*x/100,b[1]+(b[3]-b[1])*y/100]},translate(x,y){this.bounds=this.bounds.map((v,i)=>v+(i%2?y:x))},remove(){d.layers.splice(d.layers.indexOf(this),1)}}}
@@ -24,3 +24,8 @@ const snapshot=command(prepareCaptureScript());check(d.layers.filter(x=>x.visibl
 command(captureScript(snapshot.key));check(d.exported.join(',')==='Background');command(restoreCaptureScript(snapshot));check(d.layers.map(x=>x.visible).join(',')===allBefore);
 insert(false,4000,6000);const stageSnapshot=command(prepareVerifyScript(key));check(d.layers.filter(x=>x.visible).map(x=>x.name).join(',')===STAGE);command(captureScript(key));check(d.exported.join(',')===STAGE);command(restoreCaptureScript(stageSnapshot));command(cleanupScript(key));
 command(recoverScript());check(original.visible);check(d.layers.filter(x=>x.name===FINAL).every(x=>!x.visible));console.log(checks+' checks including separate capture and recovery');
+
+const beforeRead=d.layers.map(l=>l.visible).join(',');
+const parsed=parseCaptureState(command(readCaptureStateScript()));check(sameTarget(parsed.key,key));check(d.layers.map(l=>l.visible).join(',')===beforeRead);
+for(const invalid of [null,undefined,{},'null','{}\n[]','{}\nnull']){let rejected=false;try{parseCaptureState(invalid)}catch(e){rejected=true;check(!e.message.includes("reading 'key'"))}check(rejected)}
+command(isolateCaptureScript(parsed));check(d.layers.filter(l=>l.visible).map(l=>l.name).join(',')==='Background');command(restoreCaptureScript(parsed));check(d.layers.map(l=>l.visible).join(',')===beforeRead);
