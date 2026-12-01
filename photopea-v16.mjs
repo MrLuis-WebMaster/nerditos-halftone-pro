@@ -9,7 +9,7 @@ export class Bridge{
  constructor(win,host,origin){this.seq=0;this.win=win;this.host=host;this.origin=origin;this.pending=null;this.broken=false;win.addEventListener('message',e=>this.receive(e));}
  receive(e){if(e.source!==this.host||e.origin!==this.origin||!this.pending)return;const p=this.pending;if(e.data==='done'){if(p.marker&&!p.replies.some(x=>typeof x==='string'&&x.startsWith(p.marker)))return;clearTimeout(p.timer);this.pending=null;p.resolve(p.replies);}else if(typeof e.data==='string'||e.data instanceof ArrayBuffer)p.replies.push(e.data);}
  call(msg,marker=null){if(this.broken)return Promise.reject(Error('La conexión perdió sincronía. Recarga Photopea antes de reintentar.'));if(this.pending)return Promise.reject(Error('Photopea está ocupado.'));return new Promise((resolve,reject)=>{const p={resolve,reject,replies:[],marker};this.pending=p;p.timer=setTimeout(()=>{this.pending=null;this.broken=true;reject(Error('Photopea no respondió. Recarga antes de continuar.'));},600000);try{this.host.postMessage(msg,this.origin,msg instanceof ArrayBuffer?[msg]:[]);}catch(e){clearTimeout(p.timer);this.pending=null;reject(e);}});}
- async script(body){const marker='NERDITOS_RPC:'+ (++this.seq)+':';const reply=await this.call(wrap(body,marker),marker);const raw=reply.find(x=>typeof x==='string'&&x.startsWith(marker));if(!raw)throw Error('Photopea no confirmó la operación.');const data=JSON.parse(raw.slice(marker.length));if(!data.ok)throw Error(data.error);return {value:data.value,bytes:reply.find(x=>x instanceof ArrayBuffer)};}
+ async script(body){if(body.startsWith('/*NERDITOS_CAPTURE_COMPAT:')){const end=body.indexOf('*/'),request=JSON.parse(body.slice('/*NERDITOS_CAPTURE_COMPAT:'.length,end));return {value:await prepareState(this,request.target,request.verify)};}const marker='NERDITOS_RPC:'+ (++this.seq)+':';const reply=await this.call(wrap(body,marker),marker);const raw=reply.find(x=>typeof x==='string'&&x.startsWith(marker));if(!raw)throw Error('Photopea no confirmó la operación.');const data=JSON.parse(raw.slice(marker.length));if(!data.ok)throw Error(data.error);return {value:data.value,bytes:reply.find(x=>x instanceof ArrayBuffer)};}
 }
 const identity='function info(d){return {source:String(d.source||""),name:String(d.name),w:Number(d.width),h:Number(d.height)};} function same(d,k){var i=info(d);return i.source===k.source&&i.name===k.name&&i.w===k.w&&i.h===k.h;} function find(k){var found=null,n=0;for(var i=0;i<app.documents.length;i++){if(same(app.documents[i],k)){found=app.documents[i];n++;}}if(n!==1)throw Error("No se pudo identificar un único documento original.");return found;}';
 export function wrap(body,marker='NERDITOS_RPC:'){return '(function(){try{'+identity+' var value=(function(){'+body+'})();app.echoToOE('+JSON.stringify(marker)+'+JSON.stringify({ok:true,value:value}));}catch(e){app.echoToOE('+JSON.stringify(marker)+'+JSON.stringify({ok:false,error:String(e.message||e)}));}})();';}
@@ -47,7 +47,51 @@ export function recoverScript(){return managed+'if(!app.documents.length)throw E
 // Separate visibility operations from PNG export so the host cannot restore layers
 // before an asynchronous encoder has actually read the visible composite.
 const snapshotCode='function snapshot(a){var s=[];for(var i=0;i<a.length;i++)s.push({name:String(a[i].name),visible:Boolean(a[i].visible)});return s;} function restore(d,s){var a=items(d);if(a.length!==s.length)throw Error("Las capas cambiaron durante la lectura. Revisa su visibilidad.");for(var i=0;i<a.length;i++)if(String(a[i].name)!==s[i].name)throw Error("Las capas cambiaron durante la lectura.");for(var i=0;i<a.length;i++)a[i].visible=s[i].visible;}';
-export function prepareCaptureScript(){return managed+snapshotCode+'if(!app.documents.length)throw Error("Abre primero un documento.");var d=app.activeDocument,k=info(d);find(k);var a=items(d);for(var i=0;i<a.length;i++)if(transient(String(a[i].name)))a[i].remove();a=items(d);var originals=[],visible=0,finals=0;for(var i=0;i<a.length;i++){var l=a[i];if(finalLayer(String(l.name)))finals++;else{originals.push(l);if(l.visible)visible++;}}if(!originals.length)throw Error("No hay capas originales.");if(!visible&&(!finals||originals.length!==1))throw Error("Activa las capas originales que deseas procesar.");var s=snapshot(a);try{for(var i=0;i<a.length;i++)if(finalLayer(String(a[i].name)))a[i].visible=false;if(!visible)originals[0].visible=true;k.dpi=Number(d.resolution)||0;return {key:k,visibility:s};}catch(e){restore(d,s);throw e;}';}
-export function prepareVerifyScript(target){return topLayers+managed+snapshotCode+'var d=find('+JSON.stringify(target)+');if(!same(app.activeDocument,'+JSON.stringify(target)+'))throw Error("Cambiaste de documento.");var a=named(d,'+JSON.stringify(STAGE)+');if(a.length!==1)throw Error("No hay capa pendiente para comprobar.");var all=items(d),s=snapshot(all);try{for(var i=0;i<all.length;i++)all[i].visible=all[i]===a[0];return {key:info(d),visibility:s};}catch(e){restore(d,s);throw e;}';}
-export function captureScript(target){return 'var d=find('+JSON.stringify(target)+');if(!same(app.activeDocument,'+JSON.stringify(target)+'))throw Error("Cambiaste de documento.");d.saveToOE("png");return info(d);';}
-export function restoreCaptureScript(state){return managed+snapshotCode+'var d=find('+JSON.stringify(state.key)+');restore(d,'+JSON.stringify(state.visibility)+');return true;';}
+export function prepareCaptureScript(){return '/*NERDITOS_CAPTURE_COMPAT:'+JSON.stringify({target:null,verify:false})+'*/'+managed+snapshotCode+'if(!app.documents.length)throw Error("Abre primero un documento.");var d=app.activeDocument,k=info(d);find(k);var a=items(d);for(var i=0;i<a.length;i++)if(transient(String(a[i].name)))a[i].remove();a=items(d);var originals=[],visible=0,finals=0;for(var i=0;i<a.length;i++){var l=a[i];if(finalLayer(String(l.name)))finals++;else{originals.push(l);if(l.visible)visible++;}}if(!originals.length)throw Error("No hay capas originales.");if(!visible&&(!finals||originals.length!==1))throw Error("Activa las capas originales que deseas procesar.");var s=snapshot(a);try{for(var i=0;i<a.length;i++)if(finalLayer(String(a[i].name)))a[i].visible=false;if(!visible)originals[0].visible=true;k.dpi=Number(d.resolution)||0;return {key:k,visibility:s};}catch(e){restore(d,s);throw e;}';}
+export function prepareVerifyScript(target){return '/*NERDITOS_CAPTURE_COMPAT:'+JSON.stringify({target,verify:true})+'*/'+topLayers+managed+snapshotCode+'var d=find('+JSON.stringify(target)+');if(!same(app.activeDocument,'+JSON.stringify(target)+'))throw Error("Cambiaste de documento.");var a=named(d,'+JSON.stringify(STAGE)+');if(a.length!==1)throw Error("No hay capa pendiente para comprobar.");var all=items(d),s=snapshot(all);try{for(var i=0;i<all.length;i++)all[i].visible=all[i]===a[0];return {key:info(d),visibility:s};}catch(e){restore(d,s);throw e;}';}
+export function captureScript(target){if(!target||!Number.isFinite(target.w)||!Number.isFinite(target.h))throw Error('No se recibió un documento válido de Photopea.');return 'var d=find('+JSON.stringify(target)+');if(!same(app.activeDocument,'+JSON.stringify(target)+'))throw Error("Cambiaste de documento.");d.saveToOE("png");return info(d);';}
+export function restoreCaptureScript(state){if(!state||!state.key||!Array.isArray(state.visibility))throw Error('No hay un estado de capas válido para restaurar.');return managed+snapshotCode+'var d=find('+JSON.stringify(state.key)+');restore(d,'+JSON.stringify(state.visibility)+');return true;';}
+
+export function readCaptureStateScript(target=null){
+ return managed+snapshotCode+'if(!app.documents.length)throw Error("Abre primero un documento.");var d=app.activeDocument,k=info(d);find(k);'+(target?'if(!same(d,'+JSON.stringify(target)+'))throw Error("Cambiaste de documento.");':'')+'k.dpi=Number(d.resolution)||0;var a=items(d),s=snapshot(a);return JSON.stringify(k)+"\\n"+JSON.stringify(s);';
+}
+export function parseCaptureState(value){
+ if(typeof value!=='string')throw Error('Photopea no confirmó el estado de las capas. No se modificó su visibilidad. Vuelve a sincronizar.');
+ let key,visibility;
+ try{const lines=value.split('\n');if(lines.length!==2)throw Error();key=JSON.parse(lines[0]);visibility=JSON.parse(lines[1]);}catch{throw Error('Photopea devolvió un estado de capas inválido. No se modificó su visibilidad.');}
+ if(!key||typeof key.name!=='string'||typeof key.source!=='string'||!Number.isFinite(key.w)||key.w<=0||!Number.isFinite(key.h)||key.h<=0||!Array.isArray(visibility)||!visibility.length||visibility.some(l=>!l||typeof l.name!=='string'||typeof l.visible!=='boolean'))throw Error('Photopea no devolvió un documento válido. No se modificó su visibilidad.');
+ return {key,visibility};
+}
+export function isolateCaptureScript(state,verify=false){
+ if(!state||!state.key||!Array.isArray(state.visibility))throw Error('No se recibió un estado válido del documento.');
+ return managed+snapshotCode+'var d=find('+JSON.stringify(state.key)+');if(!same(app.activeDocument,'+JSON.stringify(state.key)+'))throw Error("Cambiaste de documento.");var a=items(d),s='+JSON.stringify(state.visibility)+';if(a.length!==s.length)throw Error("Las capas cambiaron.");for(var i=0;i<a.length;i++)if(String(a[i].name)!==s[i].name||Boolean(a[i].visible)!==s[i].visible)throw Error("Las capas cambiaron. Vuelve a sincronizar.");'+
+ (verify?'var count=0;for(var i=0;i<a.length;i++)if(String(a[i].name)==='+JSON.stringify(STAGE)+')count++;if(count!==1)throw Error("No hay una capa pendiente única.");for(var i=0;i<a.length;i++)a[i].visible=String(a[i].name)==='+JSON.stringify(STAGE)+';':
+ 'var originals=[],visible=0,finals=0;for(var i=0;i<a.length;i++){var n=String(a[i].name);if(finalLayer(n))finals++;else if(!transient(n)){originals.push(a[i]);if(a[i].visible)visible++;}}if(!originals.length)throw Error("No hay capas originales.");if(!visible&&(!finals||originals.length!==1))throw Error("Activa las capas originales que deseas procesar.");for(var i=0;i<a.length;i++){var n=String(a[i].name);if(transient(n)||finalLayer(n))a[i].visible=false;}if(!visible)originals[0].visible=true;')+'return true;';
+}
+// Old installed panels can call prepareCaptureScript() and receive a validated
+// state object assembled in the plugin, never an unchecked null from Photopea.
+export async function prepareState(bridge,target=null,verify=false){
+ const state=parseCaptureState((await bridge.script(readCaptureStateScript(target))).value);
+ const managedVisible=state.visibility.some(l=>l.visible&&(l.name===FINAL||l.name===PREVIEW||l.name===STAGE||l.name.startsWith(PREFIX)));
+ const originalVisible=state.visibility.some(l=>l.visible&&l.name!==FINAL&&l.name!==PREVIEW&&l.name!==STAGE&&!l.name.startsWith(PREFIX));
+ // Normal documents can be captured as-is: no visibility writes are necessary.
+ if(!verify&&!managedVisible&&originalVisible)return {...state,unchanged:true};
+ try{
+  const isolated=await bridge.script(isolateCaptureScript(state,verify));
+  if(isolated.value!==true)throw Error('Photopea no confirmó la preparación de las capas.');
+  return state;
+ }catch(e){await bridge.script(restoreCaptureScript(state));throw e;}
+}
+export async function captureWithState(bridge,target=null,verify=false){
+ const state=await prepareState(bridge,target,verify);
+ try{
+  const res=await bridge.script(captureScript(state.key));
+  if(!res.bytes)throw Error('Photopea no devolvió la imagen.');
+  return {value:state.key,bytes:res.bytes};
+ }finally{
+  if(!state.unchanged){
+   const restored=await bridge.script(restoreCaptureScript(state));
+   if(restored.value!==true)throw Error('Photopea no confirmó la restauración de capas. Revisa el panel Capas antes de continuar.');
+  }
+ }
+}
