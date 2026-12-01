@@ -13,7 +13,7 @@
 <div class="action"><button class="primary" id="generate" disabled>Generar a resolución completa</button><button id="cancel" hidden>Cancelar procesamiento</button><progress id="progress" max="100" value="0" hidden style="width:100%"></progress><div class="row"><button id="send" disabled>Abrir en Photopea</button><button id="download" disabled>Guardar PNG</button></div><small id="status" role="status" aria-live="polite">Esperando imagen.</small></div>
 <small>Procesamiento local. No se suben tus diseños a un servidor. El botón de Photopea abre un documento nuevo para preservar el original.</small></main>
 <script type="module">
-import {defaults} from './engine.mjs?v=2';
+import {defaults} from './engine.mjs?v=3';
 const $=id=>document.getElementById(id),status=t=>$('status').textContent=t,clamp=(n,a,b)=>Math.min(b,Math.max(a,n)),num=(id,fallback,a,b)=>clamp(Number($(id).value)||fallback,a,b);
 const origin='https://www.photopea.com',embedded=parent!==window,hostOrigin=(()=>{try{const x=new URL(document.referrer).origin;return ['https://photopea.com',origin].includes(x)?x:origin}catch{return origin}})();
 const plugin={name:'NERDITOS Halftone Pro',url:new URL('./',location.href).href,icon:'==='+new URL('icon.svg',location.href).href};
@@ -38,7 +38,7 @@ $('pitchSlider').oninput=()=>{$('pitch').value=$('pitchSlider').value;sync();cha
 $('reset').onclick=()=>set(defaults);$('original').onclick=()=>{original=true;draw()};$('result').onclick=()=>{original=false;draw()};$('zoom').onchange=()=>{draw();if(source&&!busy)run(false)};$('fabricView').onchange=draw;
 function sample(bmp,x,y,w,h,dw,dh){const c=document.createElement('canvas');c.width=dw;c.height=dh;const ctx=c.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('No se pudo preparar la vista previa.');ctx.drawImage(bmp,x,y,w,h,0,0,dw,dh);return ctx.getImageData(0,0,dw,dh)}
 function run(complete){if(!source)return;stop();const rev=revision,id=++serial,o=read(),zoom=$('zoom').checked;try{
- const w=new Worker('./worker.mjs?v=2',{type:'module'});worker=w;busy=complete;buttons();$('progress').value=0;
+ const w=new Worker('./worker.mjs?v=3',{type:'module'});worker=w;busy=complete;buttons();$('progress').value=0;
  status(complete?'Procesando por bloques a resolución original…':'Calculando vista previa…');
  w.onmessage=e=>{if(rev!==revision||id!==serial)return;const m=e.data;if(m.kind==='progress'){$('progress').value=100*m.rows/m.total;status('Procesando '+Math.round(100*m.rows/m.total)+'% · '+m.rows+' / '+m.total+' filas');return}
  worker=null;w.terminate();busy=false;

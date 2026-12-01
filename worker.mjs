@@ -1,5 +1,5 @@
-import {render} from './engine.mjs';
-import {encodePNG} from './png.mjs';
+import {render} from './engine.mjs?v=3';
+import {encodePNG} from './png.mjs?v=3';
 self.onmessage=async({data:m})=>{
  let bmp;
  try{
