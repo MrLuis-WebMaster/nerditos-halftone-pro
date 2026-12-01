@@ -1,4 +1,4 @@
-import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument} from './adapter.mjs';
+import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument,checkTransferState} from './adapter.mjs';
 let checks=0;const check=x=>{if(!x)throw Error('Adapter check '+(checks+1));checks++};
 const state={key:{name:'x',source:'s',w:10,h:20},layers:[{name:'Top',visible:true},{name:'Hidden',visible:false}],active:0};
 check(sourceIndices(state,'active')[0]===0);check(String(sourceIndices(state,'visible'))==='0');check(String(resolveSources(state,['Hidden','Top']))==='1,0');
@@ -28,3 +28,7 @@ app.documents.push(old);run(cleanupTransferScript(state.key,[state.key,info(old)
 check(isDiagnosticDocument({key:{w:4,h:4},layers:[{name:'NERDITOS probe A abc123'}]}));
 check(!isDiagnosticDocument({key:{w:100,h:4},layers:[{name:'NERDITOS probe A abc123'}]}));
 console.log(checks+' checks including temporary-tab ownership and cleanup');
+
+const readOnlyBridge={async script(body){if(!body.includes('NERDITOS probe'))throw Error('Unexpected mutation');return {value:'[]'}}};await checkTransferState(readOnlyBridge,state.key);check(true);
+let blocked=false;try{await checkTransferState({async script(){return {value:'["old.psd","old2.psd"]'}}},state.key)}catch(e){blocked=e.message.includes('2 PSD')}check(blocked);
+console.log(checks+' checks including old probe-tab guard');
