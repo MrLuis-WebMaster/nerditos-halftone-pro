@@ -51,3 +51,5 @@ Selection masks are stored as local IndexedDB blobs when possible; parameter JSO
 
 ## 2.1.1 beta
 Manual diagnostics only. Normal apply/preview never starts the two probe documents. A single masked PSD may open briefly for transfer; cleanup uses the pre-transfer inventory and exact owned document identity or unique layer marker to close it even if claiming the tab fails. Unrelated or ambiguous tabs are not closed. Return to the source is explicit. Legacy diagnostic PSDs are not treated as source designs. Live editor compatibility still requires validation.
+
+CI live readiness uses a listener registered before editor navigation and a real script echo + done handshake. The headed Chromium run under Xvfb records failures and uploads browser diagnostics. A handshake timeout remains a failing check, not a skipped or simulated pass.

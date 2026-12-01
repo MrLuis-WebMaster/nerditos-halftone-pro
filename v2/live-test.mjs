@@ -1,12 +1,13 @@
 import {Bridge,readDocument,capture,insertMasked,groupAndVerify,selectProbeScript,captureSelection} from './adapter.mjs';
 import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
 import {maskTile,stats,scan,matchStats} from './domain.mjs';
-const origin='https://www.photopea.com',host=document.querySelector('iframe').contentWindow,logs=[];
+import {waitForEditor,PHOTOPEA_ORIGIN} from './live-handshake.mjs';
+const origin=PHOTOPEA_ORIGIN,host=document.querySelector('iframe').contentWindow,logs=[];
 function log(s){logs.push(s);document.querySelector('pre').textContent=logs.join('\n')}
 async function pixels(blob){const b=await createImageBitmap(blob);const c=new OffscreenCanvas(b.width,b.height),ctx=c.getContext('2d');ctx.drawImage(b,0,0);const data=ctx.getImageData(0,0,b.width,b.height).data;const v={w:b.width,h:b.height,...scan(stats(),Uint8Array.from({length:b.width*b.height},(_,i)=>data[i*4+3]))};b.close();return v}
 function make(data,mask,w,h,name){const p=new MaskedPSD(w,h,name);p.push(data,mask);return new Blob(p.finish(),{type:'image/vnd.adobe.photoshop'})}
 try{
- await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('Photopea did not report ready within 90 seconds')),90000);const on=e=>{if(e.source===host&&e.origin===origin&&e.data==='done'){clearTimeout(t);window.removeEventListener('message',on);resolve()}};window.addEventListener('message',on)});
+ await waitForEditor({frame:document.querySelector('iframe'),log});
  const bridge=new Bridge(window,host,origin),w=4,h=4,data=new Uint8ClampedArray(w*h*4);
  for(let i=0;i<w*h;i++){data[i*4]=i%4===0?0:220;data[i*4+1]=i%4===0?0:60;data[i*4+2]=i%4===0?0:90;data[i*4+3]=i%3===0?128:255}
  const sourceMask=Uint8Array.from({length:w*h},(_,i)=>data[i*4+3]);
