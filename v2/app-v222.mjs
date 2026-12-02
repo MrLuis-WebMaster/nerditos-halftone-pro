@@ -1,0 +1,157 @@
+import {createLatestPreview} from './preview-scheduler.mjs';
+import {stepTitle,describeStep,sortedHistory,moveStep} from './pipeline.mjs';
+import {createViewer} from './viewer-v222.mjs';
+import {initial,normalize,presets,label,matchStats} from './domain.mjs';
+import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,captureSelection,groupAndVerify,blocksSource,checkTransferState,readTabInventory} from './adapter.mjs?rev=221';
+const $=id=>document.getElementById(id),embedded=parent!==window,origin=(()=>{try{const o=new URL(document.referrer).origin;return ['https://www.photopea.com','https://photopea.com'].includes(o)?o:'https://www.photopea.com'}catch{return 'https://www.photopea.com'}})(),bridge=embedded?new Bridge(window,parent,origin):null;
+const titles={halftone:'Semitonos',alpha:'Borrar semitransparencias',color:'Borrar color'},actions={halftone:'Aplicar semitonos',alpha:'Borrar semitransparencias',color:'Borrar color seleccionado'};
+const byTool=Object.fromEntries(Object.keys(titles).map(t=>[t,{...initial,tool:t}]));let tool='halftone',src=null,doc=null,busy=false,activeWorker=null,liveTimer=null,revision=0,previewImage=null,showOriginal=false,previewRecord=null,lastResult=null,editing=null,lastApplied=null,sourceMode='active',errorText='',connecting=false;
+function loadStore(){try{return JSON.parse(localStorage.getItem('nerditos-v2-operations')||'{}')||{}}catch{return {}}}
+let records=loadStore(),queue=[],queueEdit=-1,chosenSourceName=null,viewer=null,previewReadyRev=-1,previewError=false;
+const previewController=createLatestPreview({makeWorker:()=>new Worker(new URL('./worker.mjs?rev=220',import.meta.url),{type:'module'}),onResult:(m,rev)=>{if(rev!==revision||!src)return;previewImage=new ImageData(new Uint8ClampedArray(m.data),m.w,m.h);previewReadyRev=rev;previewError=false;draw();viewer?.update()},onError:(e,rev)=>{if(rev!==revision)return;previewError=true;$('previewState').textContent=e.message;$('retryPreview').hidden=false;log(e.message);viewer?.update()},onState:pending=>{if(previewError)return;$('previewState').textContent=pending?'Actualizando…':src&&previewReadyRev===revision?'Vista al día':src?'Vista pendiente':'Sin diseño';$('retryPreview').hidden=true}});
+function selectionDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('nerditos-dtf-v2',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('selections'))q.result.createObjectStore('selections')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
+async function selectionSnapshot(key,blob){
+ const db=await selectionDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('selections',blob?'readwrite':'readonly'),store=tx.objectStore('selections'),r=blob?store.put(blob,key):store.get(key);tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('No se guardó la selección'))})}finally{db.close()}
+}
+function persist(){try{localStorage.setItem('nerditos-v2-operations',JSON.stringify(records))}catch{status('No se pudieron guardar los parámetros localmente. La máscara sigue en el PSD.')}}
+const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+function status(s){$('status').textContent=s;errorText=s}
+function log(s){$('log').textContent=(new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent).slice(0,5000)}
+function setBusy(v){busy=v;if(v)previewController.cancel();else if(src&&previewReadyRev!==revision&&!previewController.isPending()&&!previewError)changed(true);buttons()}
+function buttons(){
+ for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#reset,#source,#sync,#edit,#history,#hideSource,#diagnostic,#file,#exportSettings,#importSettings,#retryPreview,#queueAdd,#queueClear,#expand,#useResult,[data-queue],[data-history]'))b.disabled=busy||connecting||b.dataset.boundary==='1';
+ $('apply').disabled=busy||connecting||!src;$('apply').textContent=queue.length?'Revisar secuencia ('+queue.length+')':'Revisar resultado';$('expand').disabled=busy||connecting||!src;$('retryPreview').disabled=busy||connecting||!src;$('queueAdd').disabled=busy||connecting||queue.length>=12||!!editing;$('queueClear').disabled=busy||connecting;$('useResult').disabled=busy||connecting||!embedded||!$('history').value;$('edit').disabled=busy||connecting||!embedded||!$('history').value;$('hideSource').disabled=busy||connecting||queue.length>0;
+ $('restore').disabled=busy||connecting||(!previewRecord&&!lastApplied);
+ $('savePNG').disabled=busy||!lastResult;$('savePSD').disabled=busy||!lastResult;
+ $('cancel').hidden=!activeWorker;$('indicator').classList.toggle('on',!!src);$('file').hidden=embedded;
+}
+function options(){return normalize(byTool[tool])}
+
+function previewSteps(){return queue.length?queue.map(normalize):[options()]}
+function confirmLabel(){return queue.length?'Aplicar siguiente paso · '+stepTitle(queue[0]):editing?'Aplicar nueva versión':'Aplicar '+stepTitle(options()).toLowerCase()}
+function actionButton(text,title,fn,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=text;b.title=title;b.setAttribute('aria-label',title);b.dataset.queue='1';if(disabled)b.dataset.boundary='1';b.disabled=disabled||busy||connecting;b.onclick=fn;return b}
+function selectStep(i){if(i<0||i>=queue.length)return;queueEdit=i;tool=queue[i].tool;byTool[tool]=normalize(queue[i]);editing=null;changed()}
+function clearQueue(){queue=[];queueEdit=-1;changed()}
+function addStep(t=tool){if(queue.length>=12)return status('Máximo 12 pasos pendientes.');editing=null;const o=normalize(byTool[t]);queue.push({...o});selectStep(queue.length-1);status('Paso preparado. Aún no se ha modificado el PSD.')}
+function renderQueue(){
+ const box=$('queueList');box.replaceChildren();$('queueCount').textContent=queue.length+' '+(queue.length===1?'paso':'pasos');$('queueClear').hidden=!queue.length;
+ $('queueAdd').textContent=queue.length?'＋ Añadir otro paso de '+titles[tool].toLowerCase():'＋ Preparar una secuencia';
+ $('queueHint').textContent=queue.length?'Elige otra herramienta para añadirla. Pulsa un paso para editarlo; puedes reordenarlos antes de aplicar.':'Combina herramientas y revisa el resultado antes de aplicar.';
+ $('toolHint').textContent=queue.length?'En secuencia, elegir otra herramienta añade un paso.':'Elige una herramienta y ajusta sus parámetros.';
+ $('reviewHint').textContent=queue.length?'El visor muestra todos los pasos pendientes. Se confirma uno a la vez, conservando una máscara por paso.':'Revisa el efecto antes de aplicarlo al PSD.';
+ $('editingTag').textContent=queue.length?'Paso '+(queueEdit+1)+' de '+queue.length:editing?'Nueva versión':'Ajustes';
+ queue.forEach((o,i)=>{const row=document.createElement('div');row.className='step-row'+(i===queueEdit?' active':'');const body=actionButton('','Editar paso '+(i+1),()=>selectStep(i));body.className='step-text';const title=document.createElement('strong'),sub=document.createElement('small');title.textContent=(i+1)+'. '+stepTitle(o);sub.textContent=describeStep(o);body.append(title,sub);const actions=document.createElement('div');actions.className='step-actions';
+ const move=delta=>{const next=i+delta;if(next<0||next>=queue.length)return;queue=moveStep(queue,i,delta);selectStep(next)};
+ actions.append(actionButton('↑','Subir paso',()=>move(-1),i===0),actionButton('↓','Bajar paso',()=>move(1),i===queue.length-1),actionButton('×','Quitar paso',()=>{queue.splice(i,1);if(queue.length)selectStep(Math.min(i,queue.length-1));else clearQueue()}));row.append(body,actions);box.append(row)});
+}
+function setSourceMode(mode,name=null){chosenSourceName=name;for(const o of $('source').options)if(o.value==='previous'||o.value==='operation')o.hidden=o.value!==mode;$('source').value=mode}
+function advanceQueue(){if(queue.length){queue.shift();queueEdit=queue.length?0:-1;if(queue.length){tool=queue[0].tool;byTool[tool]=normalize(queue[0])}}editing=null}
+async function useOperation(name){if(!name||busy||connecting)return;editing=null;setSourceMode('operation',name);await sync({fromName:name,manual:true})}
+
+function renderControls({light=false}={}){
+ const o=options();$('toolTitle').textContent=titles[tool];$('toolDescription').textContent=tool==='halftone'?'Convierte tonos o transparencias en una trama de puntos. Los huecos dejan ver la camiseta.':tool==='alpha'?'Limpia las zonas semitransparentes para evitar restos de tinta. El modo por umbral permite conservar más detalle.':'Selecciona un color con los presets, el código HEX o pulsando sobre la vista previa. Los tonos coincidentes quedarán transparentes.';$('colorSettings').hidden=tool==='alpha';$('halfSettings').hidden=tool!=='halftone';$('alphaSettings').hidden=tool!=='alpha';$('colorLabel').textContent=tool==='color'?'Color que deseas eliminar':'Color de camiseta';
+ for(const k of Object.keys(initial))if(k!=='tool'&&$(k)&&String($(k).value)!==String(o[k]))$(k).value=o[k];if($('hex').value!==o.fabric)$('hex').value=o.fabric;$('cutoffRow').hidden=o.alphaMode==='strict';
+ for(const k of ['pitch','density','strength','tolerance','angle','gamma','cutoff'])$(k+'Out').value=o[k]+(k==='pitch'?' px':k==='angle'?'°':['density','strength','tolerance'].includes(k)?'%':'');
+ $('cutoffOut').value=Math.round(o.cutoff/255*100)+'%';$('lpi').textContent=(o.dpi/o.pitch).toFixed(1)+' LPI · líneas de trama por pulgada (referencia).';
+ document.querySelectorAll('[data-tool]').forEach(b=>{b.classList.toggle('selected',b.dataset.tool===tool);b.setAttribute('aria-pressed',String(b.dataset.tool===tool))});
+ document.querySelectorAll('#swatches button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.color===o.fabric)));
+ $('editHint').textContent=editing?'Editando parámetros de '+editing.name+' · se conserva la versión anterior.':'Los resultados son capas con máscara rasterizada. Puedes editarlas en Photopea.';
+ if(!light){renderQueue();buttons();}else if(queueEdit>=0){const row=$('queueList').children[queueEdit];if(row){row.querySelector('strong').textContent=(queueEdit+1)+'. '+stepTitle(o);row.querySelector('.step-text small').textContent=describeStep(o)}}
+}
+let paintedImage=null;
+function draw(){
+ const c=$('preview'),im=src&&(showOriginal?src.proxy:previewImage||src.proxy);$('empty').hidden=!!im;c.hidden=!im;
+ c.parentElement.style.background=$('fabricView').checked?options().fabric:'';
+ if(im&&im!==paintedImage){if(c.width!==im.width)c.width=im.width;if(c.height!==im.height)c.height=im.height;c.getContext('2d').putImageData(im,0,0);paintedImage=im}if(!im)paintedImage=null;
+ $('original').classList.toggle('selected',showOriginal);$('effect').classList.toggle('selected',!showOriginal);
+}
+function changed(light=false){
+ if(queueEdit>=0&&queueEdit<queue.length)queue[queueEdit]=options();
+ revision++;previewError=false;previewReadyRev=-1;showOriginal=false;renderControls({light});draw();
+ if(!src){previewController.cancel();return}
+ const p=src.proxy,scale=src.scale;
+ previewController.request({kind:'preview',data:p.data,w:p.width,h:p.height,steps:previewSteps(),scale,proxy:scale<1,selection:src.selection},revision);
+ viewer?.update();
+}
+function history(state){
+ const el=$('history'),old=el.value;el.replaceChildren(new Option('Seleccionar operación',''));const list=sortedHistory(records,state?.layers||[]),box=$('operationList');box.replaceChildren();
+ for(const r of list){el.add(new Option(stepTitle(r.options)+' · '+r.name.split(' | ').at(-1),r.name));const row=document.createElement('div');row.className='step-row';const b=actionButton('','Seleccionar '+stepTitle(r.options),()=>{el.value=r.name;buttons()});b.className='step-text';b.dataset.history='1';const title=document.createElement('strong'),small=document.createElement('small');title.textContent=stepTitle(r.options);small.textContent=describeStep(r.options)+(r.parent?' · encadenado':'');b.append(title,small);const use=actionButton('Usar','Usar resultado como origen',()=>useOperation(r.name));use.dataset.history='1';row.append(b,use);box.append(row)}
+ if([...el.options].some(o=>o.value===old))el.value=old;
+}
+async function readBlob(blob,key,names,state,selectionBlob=null){
+ const bmp=await createImageBitmap(blob);try{const width=bmp.width,height=bmp.height;if(key&&(key.w!==width||key.h!==height))throw Error('Las dimensiones del origen no coinciden.');
+ const scale=Math.min(1,900/Math.max(width,height),Math.sqrt(460800/(width*height))),c=document.createElement('canvas');c.width=Math.max(1,Math.round(width*scale));c.height=Math.max(1,Math.round(height*scale));const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bmp,0,0,c.width,c.height);const proxy=ctx.getImageData(0,0,c.width,c.height);let any=false;for(let i=3;i<proxy.data.length;i+=4)if(proxy.data[i]){any=true;break}if(!any)throw Error('El origen capturado está vacío. Activa una capa con píxeles y actualiza el origen.');
+ let selection=null;if(selectionBlob){const sb=await createImageBitmap(selectionBlob);try{if(sb.width!==width||sb.height!==height)throw Error('Selección de tamaño incorrecto.');ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(sb,0,0,c.width,c.height);const a=ctx.getImageData(0,0,c.width,c.height).data;selection=Uint8Array.from({length:c.width*c.height},(_,i)=>a[i*4+3]);if(!selection.some(x=>x>0))throw Error('La selección está vacía.');}finally{sb.close()}}previewController.cancel();src={blob,key,names,state,width,height,scale,proxy,selectionBlob,selection};previewImage=null;previewReadyRev=-1;$('doc').textContent=(key?key.name:'Archivo local')+' · '+width+' × '+height+' px';$('origin').textContent=names?.join(' + ')||'Archivo local';$('detail').textContent='Vista auxiliar · '+(width*height/1e6).toFixed(1)+' MP · '+(scale<1?'aproximada':'resolución original');changed();
+ }finally{bmp.close()}
+}
+function restoreStoreKey(key){return 'nerditos-v2-preview-'+key.source+'|'+key.name+'|'+key.w+'x'+key.h}
+function savePreview(r){try{if(r)localStorage.setItem(restoreStoreKey(r.key),JSON.stringify(r));else if(doc)localStorage.removeItem(restoreStoreKey(doc.key))}catch{}}
+function findPreview(key){try{return JSON.parse(localStorage.getItem(restoreStoreKey(key))||'null')}catch{return null}}
+async function clearPreview(){
+ if(!previewRecord)return;
+ const r=previewRecord;if((await bridge.script(restorePreviewScript(r.key,r.name,r.originals))).value!==true)throw Error('No se confirmó la retirada de la vista previa.');previewRecord=null;try{localStorage.removeItem(restoreStoreKey(r.key))}catch{};log('Vista temporal retirada.');
+}
+async function sync({edit=null,manual=false,fromName=null}={}){
+ if(!embedded||busy||connecting)return;if(bridge.pending){status('Photopea está respondiendo. Puedes seguir ajustando la vista previa.');return}connecting=true;buttons();clearTimeout(liveTimer);try{
+ await clearPreview();let state=await readDocument(bridge);if(!state){src=null;doc=null;$('doc').textContent='Sin documento';$('origin').textContent='Abre un PSD o PNG en Photopea.';status('Esperando documento.');return;}
+ if(blocksSource(bridge,state)){src=null;doc=null;throw Error('Este PSD es auxiliar, no es el diseño original. Ciérralo sin guardar si no lo modificaste y vuelve a tu diseño.');}doc=state;const recovered=findPreview(state.key);if(recovered){previewRecord=recovered;await clearPreview();state=await readDocument(bridge,state.key);doc=state}
+ const orphan=state.layers.find(l=>l.name.startsWith('NERDITOS | PREVIEW |'));if(orphan){src=null;throw Error('Hay una vista previa de otra sesión. Ocúltala y activa el origen manualmente antes de sincronizar.')}
+ const mode=$('source').value,custom=fromName||(['previous','operation'].includes(mode)?chosenSourceName:null);const selected=edit?!!edit.selection:mode==='selection';const indices=edit?resolveSources(state,edit.names):custom?resolveSources(state,[custom]):sourceIndices(state,selected?'active':mode);
+ const names=indices.map(i=>state.layers[i].name);if(new Set(names).size!==names.length||names.some(n=>state.layers.filter(l=>l.name===n).length!==1))throw Error('Los nombres del origen están repetidos. Renombra las capas seleccionadas para poder identificarlas sin riesgo.');
+ status('Leyendo origen…');let selectionBlob=custom&&src?.names?.length===1&&src.names[0]===custom?src.selectionBlob:null;if(selected){if(edit?.selectionKey){try{selectionBlob=await selectionSnapshot(edit.selectionKey)}catch(e){log('No se pudo recuperar selección: '+e.message)}}if(!selectionBlob)selectionBlob=await captureSelection(bridge,state);}const blob=await capture(bridge,state,indices);await readBlob(blob,state.key,names,state,selectionBlob);history(state);document.querySelector('.source-panel').open=false;status(edit?'Parámetros recuperados. La edición crea una nueva versión; los pasos posteriores no se recalculan.':custom?'Resultado elegido como origen. Puedes añadir otro efecto.':'Documento vinculado. Elige una herramienta.');log('Origen: '+names.join(' + ')+' · '+state.key.w+'×'+state.key.h);
+ }catch(e){previewController.cancel();src=null;previewImage=null;$('doc').textContent='Sin origen vinculado';status(e.message);log(e.message)}
+ finally{connecting=false;buttons();draw()}
+}
+function task(msg){
+ return new Promise((resolve,reject)=>{const w=new Worker(new URL('./worker.mjs?rev=220',import.meta.url),{type:'module'});activeWorker=w;buttons();$('progress').hidden=false;$('progress').value=0;const done=(e,v)=>{w.terminate();if(activeWorker===w)activeWorker=null;task.cancel=null;buttons();e?reject(e):resolve(v)};
+ task.cancel=()=>done(Error('Cálculo cancelado.'));
+ w.onmessage=e=>{const m=e.data;if(m.kind==='progress'){$('progress').value=m.pct;return}if(m.error)done(Error(m.error));else done(null,m)};w.onerror=e=>done(Error(e.message||'Error del motor de procesamiento.'));w.postMessage(msg)});
+}
+
+async function perform(isPreview=false){
+ if(isPreview||busy||connecting||!src)return;if(embedded&&bridge.pending){status('Photopea está ocupado. Revisa y confirma de nuevo cuando responda.');return}clearTimeout(liveTimer);setBusy(true);const s=src,o=!isPreview&&queue.length?normalize(queue[0]):options(),id=uid(),name=label(o,id),stage='NERDITOS | PENDING | '+id;let stageCreated=false,committed=false;
+ try{
+  if(embedded){await clearPreview();await checkTransferState(bridge,s.key);}
+  let state=null;if(embedded){state=await readDocument(bridge,s.key);if(!state)throw Error('El documento ya no está abierto.');resolveSources(state,s.names);}
+  status(isPreview?'Generando vista en lienzo…':'Generando PSD con máscara…');const result=await task({kind:'build',blob:s.blob,options:o,name,selectionBlob:s.selectionBlob});
+  if(!isPreview){lastResult={...result,name};log('PSD '+(result.psd.size/1048576).toFixed(2)+' MB · '+result.opaque+' opacos / '+result.partial+' parciales');}
+  if(!embedded){advanceQueue();await readBlob(result.png,null,null,null,s.selectionBlob);if(!queue.length){showOriginal=true;draw()}status(queue.length?'Paso preparado. Revisa el siguiente efecto.':'PSD editable y PNG preparados. Puedes encadenar otro efecto.');return}
+  const verify=async(blob,phase)=>{status('Verificando '+phase+'…');const actual=await task({kind:'verify',blob,options:o});try{matchStats(result,actual)}catch(e){throw Error(phase+': '+e.message)}};
+  let out=await insertMasked(bridge,{key:s.key,blob:result.psd,w:s.width,h:s.height,name,stage,verify,onPhase:status});stageCreated=true;if(!isPreview)out=await groupAndVerify(bridge,s.key,stage,verify);
+  const current=out.layers.map(l=>l.name);if(!s.names.every(n=>current.filter(x=>x===n).length===1))throw Error('El origen cambió durante la operación.');
+  const hideNames=isPreview||queue.length||$('hideSource').checked?[...s.names]:[];if(editing&&!isPreview)hideNames.push(editing.name);
+  if(isPreview){const pName='NERDITOS | PREVIEW | '+id,originals=out.layers.filter(l=>hideNames.includes(l.name));previewRecord={key:s.key,name:pName,originals};savePreview(previewRecord);
+   if((await bridge.script(finishScript(out,stage,pName,hideNames))).value!==true)throw Error('No se confirmó la vista previa.');stageCreated=false;status('Vista temporal en el lienzo. Ver original la retira.');
+  }else{
+   if((await bridge.script(finishScript(out,stage,name,hideNames))).value!==true)throw Error('No se confirmó la aplicación.');stageCreated=false;committed=true;
+   const rec={name,names:s.names,options:o,key:s.key,selection:!!s.selectionBlob,created:Date.now(),parent:s.names.length===1&&records[s.names[0]]?s.names[0]:null,previous:editing?.name||null};if(s.selectionBlob){try{rec.selectionKey=editing?.selectionKey||name;await selectionSnapshot(rec.selectionKey,s.selectionBlob)}catch(e){delete rec.selectionKey;log('Selección no guardada: '+e.message)}}records[name]=rec;persist();lastApplied={key:s.key,name,originals:out.layers.filter(l=>hideNames.includes(l.name))};advanceQueue();setSourceMode('previous',name);doc=await readDocument(bridge,s.key);history(doc);$('history').value=name;try{await readBlob(result.png,s.key,[name],doc,s.selectionBlob)}catch(e){src=null;previewImage=null;throw Error('El efecto se aplicó; actualiza el origen antes de continuar. '+e.message)}if(!queue.length){showOriginal=true;draw()}renderControls();if(!queue.length){showOriginal=true;draw()}status('Máscara aplicada · '+(result.partial?'conserva '+result.partial.toLocaleString()+' píxeles semitransparentes':'alfa binario verificado')+'. '+(queue.length?'Quedan '+queue.length+' pasos. Revisa y confirma el siguiente.':'Resultado listo como origen del siguiente efecto.'));log('Aplicado '+name);
+  }
+ }catch(e){if(committed){src=null;previewImage=null;status('Efecto aplicado. Actualiza el origen antes de continuar. '+e.message);log(e.message);}else{if(embedded){try{await bridge.script(removeNamedScript(s.key,stage));await bridge.script(removeNamedScript(s.key,stage+' GROUP'));if(previewRecord)await clearPreview()}catch(recovery){log('Recuperación: '+recovery.message)}}status((isPreview?'Vista no aplicada: ':'No se aplicó: ')+e.message+(lastResult?' · PSD y PNG disponibles.':''));log(errorText);}}
+ finally{setBusy(false);$('progress').hidden=true;buttons()}
+}
+function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000)}
+for(const [n,c] of presets){const b=document.createElement('button');b.style.background=c;b.dataset.color=c;b.title=n+' '+c;b.setAttribute('aria-label',n);b.onclick=()=>{byTool[tool].fabric=c;changed()};$('swatches').append(b)}
+for(const k of Object.keys(initial))if(k!=='tool'&&$(k))$(k).oninput=()=>{byTool[tool][k]=typeof initial[k]==='number'?Number($(k).value):$(k).value;changed(true)};
+$('hex').onchange=()=>{if(/^#[0-9a-f]{6}$/i.test($('hex').value)){byTool[tool].fabric=$('hex').value;changed()}else renderControls()};
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{if(busy||connecting)return;if(queue.length){if(b.dataset.tool!==tool)addStep(b.dataset.tool);return}tool=b.dataset.tool;editing=null;$('history').value='';changed()});
+$('reset').onclick=()=>{byTool[tool]={...initial,tool};changed()};$('original').onclick=()=>{showOriginal=true;draw()};$('effect').onclick=()=>{showOriginal=false;draw()};$('fabricView').onchange=draw;
+$('preview').onclick=e=>{if(tool!=='color'||!src||busy)return;const c=$('preview'),r=c.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*c.width/r.width),y=Math.floor((e.clientY-r.top)*c.height/r.height),i=(y*src.proxy.width+x)*4,p=src.proxy.data;if(i>=0&&i+3<p.length&&p[i+3]){byTool[tool].fabric='#'+[p[i],p[i+1],p[i+2]].map(v=>v.toString(16).padStart(2,'0')).join('');changed()}};
+$('source').onchange=()=>{editing=null;const mode=$('source').value;if(!['previous','operation'].includes(mode))chosenSourceName=null;$('history').value='';sync({manual:true})};$('sync').onclick=()=>{editing=null;sync({manual:true})};$('history').onchange=buttons;$('useResult').onclick=()=>useOperation($('history').value);$('queueAdd').onclick=()=>addStep();$('queueClear').onclick=clearQueue;
+$('file').onchange=async()=>{if($('file').files[0])try{queue=[];queueEdit=-1;editing=null;await readBlob($('file').files[0],null,null,null);status('Archivo listo.')}catch(e){status(e.message)}};
+$('edit').onclick=()=>{const r=records[$('history').value];if(!r){editing=null;status('Selecciona una operación guardada.');return}queue=[];queueEdit=-1;editing=r;tool=r.options.tool;byTool[tool]=normalize(r.options);renderControls();setSourceMode(r.selection?'selection':'active');sync({edit:r})};
+$('exportSettings').onclick=()=>download(new Blob([JSON.stringify({version:1,operations:Object.values(records)},null,2)],{type:'application/json'}),'nerditos-ajustes.json');
+$('importSettings').onclick=()=>$('settingsFile').click();
+$('settingsFile').onchange=async()=>{try{const data=JSON.parse(await $('settingsFile').files[0].text());if(data.version!==1||!Array.isArray(data.operations))throw Error('Archivo de ajustes inválido.');for(const r of data.operations){if(typeof r.name!=='string'||!r.name.startsWith('NERDITOS | ')||!Array.isArray(r.names)||!r.names.every(n=>typeof n==='string'))continue;records[r.name]={...r,options:normalize(r.options)}}persist();history(doc);status('Ajustes importados. Selecciona una operación.')}catch(e){status(e.message)}finally{$('settingsFile').value=''}};
+viewer=createViewer({dialog:$('reviewDialog'),getSource:()=>src,getResult:()=>previewReadyRev===revision?previewImage:null,getSteps:previewSteps,getFabric:()=>options().fabric,onConfirm:()=>perform(false),confirmLabel,onStatus:status});$('retryPreview').onclick=()=>changed();$('apply').onclick=()=>viewer.open();$('expand').onclick=()=>viewer.open();
+$('restore').onclick=async()=>{if(!embedded||busy||connecting)return;if(bridge.pending){status('Photopea está respondiendo. Intenta de nuevo.');return}setBusy(true);try{;clearTimeout(liveTimer);if(previewRecord)await clearPreview();else if(lastApplied){const state=await readDocument(bridge,lastApplied.key),flags=state.layers.map(l=>l.name===lastApplied.name?false:lastApplied.originals.find(x=>x.name===l.name)?.visible??l.visible);if((await bridge.script(visibilityScript(state,flags))).value!==true)throw Error('No se restauró el original.');lastApplied=null}status('Original visible.')}catch(e){status(e.message)}finally{setBusy(false)}};
+$('cancel').onclick=()=>task.cancel?.();$('savePSD').onclick=()=>{if(lastResult)download(lastResult.psd,lastResult.name.replaceAll('|','-')+'.psd')};$('savePNG').onclick=()=>{if(lastResult)download(lastResult.png,lastResult.name.replaceAll('|','-')+'.png')};
+$('diagnostic').onclick=async()=>{if(!embedded){log('Modo independiente');return}if(busy||connecting||bridge.pending){status('Photopea está respondiendo.');return}setBusy(true);try{const s=await readDocument(bridge);log(JSON.stringify(s,null,2));if(s){const tabs=await readTabInventory(bridge,s.key);log(JSON.stringify(tabs,null,2));status('Lectura confirmada · '+tabs.length+' documentos abiertos. No se crearon archivos.')}else status('No hay documento abierto.')}catch(e){log(e.message);status(e.message)}finally{setBusy(false)}};
+renderControls();draw();if(embedded){setTimeout(()=>sync(),300);setInterval(async()=>{
+ // Auto-discover only while no source is linked. Never lock sliders or swap
+ // the source of a draft in response to a background document query.
+ if(src||busy||connecting||previewRecord||viewer?.isOpen()||document.hidden||bridge.pending||bridge.broken)return;
+ let s;try{s=await readDocument(bridge)}catch(e){log(e.message);return}
+ if(src||busy||connecting)return;
+ if(blocksSource(bridge,s)){doc=null;$('doc').textContent='PSD auxiliar';status('Vuelve a tu diseño original. No se procesará este archivo auxiliar.');return}
+ if(s){editing=null;lastApplied=null;queue=[];queueEdit=-1;setSourceMode('active');sync()}
+ },2500);window.addEventListener('pagehide',()=>{previewController.cancel();if(previewRecord&&!bridge.pending&&!busy)bridge.script(restorePreviewScript(previewRecord.key,previewRecord.name,previewRecord.originals)).catch(()=>{})})}else{$('doc').textContent='Modo independiente';$('origin').textContent='Carga un PNG, JPEG o WebP para generar un PSD editable.';$('source').hidden=true;$('sync').hidden=true;$('edit').hidden=true;$('history').hidden=true;$('useResult').hidden=true;$('hideSource').parentElement.hidden=true;$('restore').hidden=true;status('Selecciona un archivo.');buttons()}

@@ -11,8 +11,16 @@ try{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:360,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=160;c.height=120;const x=c.getContext('2d');x.fillStyle='#e43a55';x.fillRect(0,0,90,120);x.fillStyle='rgba(0,0,0,.5)';x.fillRect(90,0,70,120);return c.toDataURL('image/png').split(',')[1]});
- await page.locator('#file').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
- await page.waitForFunction(()=>!document.querySelector('#apply').disabled);
+ await page.locator('.source-panel summary').click();await page.locator('#file').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.waitForFunction(()=>!document.querySelector('#apply').disabled);await page.locator('.source-panel summary').click();
+ await page.waitForFunction(()=>document.querySelector('#previewState').textContent==='Vista al día');
+ await page.setViewportSize({width:528,height:650});
+ const before=await page.locator('.preview-panel').boundingBox();const actionBefore=await page.locator('#apply').boundingBox();
+ assert.ok(before.y>=0&&before.y+before.height<650);assert.ok(actionBefore.y+actionBefore.height<=650);
+ await page.locator('#workspaceScroll').evaluate(el=>el.scrollTop=el.scrollHeight);const after=await page.locator('.preview-panel').boundingBox();assert.equal(before.y,after.y);assert.equal((await page.locator('#apply').boundingBox()).y,actionBefore.y);assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),true);
+ await page.locator('#workspaceScroll').evaluate(el=>el.scrollTop=0);
+ await page.locator('#pitch').evaluate(el=>{for(let i=0;i<120;i++){el.value=String(3+i%45);el.dispatchEvent(new Event('input',{bubbles:true}))}});
+ await page.waitForFunction(()=>document.querySelector('#previewState').textContent==='Vista al día');assert.equal(await page.locator('#pitch').isEnabled(),true);await page.setViewportSize({width:360,height:900});assert.equal(await page.locator('#expand').isEnabled(),true);
  await page.locator('#queueAdd').click();await page.locator('[data-tool="color"]').click();await page.locator('[data-tool="alpha"]').click();
  assert.equal(await page.locator('#queueList .step-row').count(),3);
  assert.ok(await page.locator('#queueList').getByRole('button',{name:'Subir paso'}).first().isDisabled());
@@ -28,5 +36,25 @@ try{
  await page.locator('[data-tool="alpha"]').click();await page.locator('#apply').click();await page.waitForFunction(()=>!document.querySelector('[data-view="confirm"]').disabled);
  await page.locator('[data-view="confirm"]').click();await page.waitForFunction(()=>!document.querySelector('#savePNG').disabled);
  assert.ok((await page.locator('#status').textContent()).includes('preparados'));assert.deepEqual(errors,[]);
- console.log('PASS: standalone UI, 360px, reorder, compare, detail 200%, confirm and export');
+ console.log('PASS: standalone UI, 360/528px, fixed preview and CTA, 120 slider changes, reorder, compare, detail and export');
+ // A simulated parent editor exercises the actual iframe messaging bridge
+ // without depending on Photopea availability. It deliberately counts all
+ // document reads so idle polling regressions can be caught.
+ const embeddedPage=await browser.newPage({viewport:{width:528,height:650}}),embeddedErrors=[];
+ embeddedPage.on('pageerror',e=>embeddedErrors.push(e.message));
+ const panel='http://127.0.0.1:'+server.address().port+'/index.html';
+ await embeddedPage.route('https://www.photopea.com/**',route=>route.fulfill({contentType:'text/html',body:
+  '<!doctype html><meta name="referrer" content="origin"><iframe id="panel" src="'+panel+'" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe><script>'+
+  'window.reads=0;window.transfers=0;const fixture='+JSON.stringify(png)+';const info={key:{source:"mock",name:"Original.psd",w:160,h:120,dpi:300},layers:[{name:"Background",visible:true}],active:0};'+
+  'window.addEventListener("message",e=>{if(e.source!==document.getElementById("panel").contentWindow)return;if(typeof e.data!=="string"){window.transfers++;return}const m=e.data.match(/NERDITOS_RPC:\\d+:/);if(!m)return;let value=true;if(e.data.includes("var active=-1")){window.reads++;value=JSON.stringify(info)}else if(e.data.includes("saveToOE")){const bytes=Uint8Array.from(atob(fixture),c=>c.charCodeAt(0));e.source.postMessage(bytes.buffer,e.origin)}e.source.postMessage(m[0]+JSON.stringify({ok:true,value}),e.origin);e.source.postMessage("done",e.origin)});</script>'}));
+ await embeddedPage.goto('https://www.photopea.com/');
+ const frame=embeddedPage.frameLocator('#panel');
+ await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor();
+ const reads=await embeddedPage.evaluate(()=>window.reads);
+ await frame.locator('#pitch').evaluate(async el=>{for(let i=0;i<45;i++){el.value=String(4+i%25);el.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,80))}});
+ await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor();
+ assert.equal(await frame.locator('#pitch').isEnabled(),true);assert.equal(await frame.locator('#expand').isEnabled(),true);
+ assert.equal(await embeddedPage.evaluate(()=>window.reads),reads);assert.equal(await embeddedPage.evaluate(()=>window.transfers),0);
+ assert.deepEqual(embeddedErrors,[]);await embeddedPage.close();
+ console.log('PASS: simulated embedded editor, sliders remain enabled across idle timer, no extra reads or PSD transfers');
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
