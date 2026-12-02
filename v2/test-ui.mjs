@@ -34,7 +34,7 @@ try{
  assert.equal(await page.locator('#reviewDialog').evaluate(e=>e.open),false);
  await page.locator('#queueClear').click();assert.equal(await page.locator('#queueList .step-row').count(),0);
  await page.locator('[data-tool="alpha"]').click();await page.locator('#apply').click();await page.waitForFunction(()=>!document.querySelector('[data-view="confirm"]').disabled);
- await page.locator('[data-view="confirm"]').click();await page.waitForFunction(()=>!document.querySelector('#savePNG').disabled);
+ await page.locator('[data-view="confirm"]').click();await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('preparados'));
  assert.ok((await page.locator('#status').textContent()).includes('preparados'));assert.deepEqual(errors,[]);
  console.log('PASS: standalone UI, 360/528px, fixed preview and CTA, 120 slider changes, reorder, compare, detail and export');
  // A simulated parent editor exercises the actual iframe messaging bridge
@@ -65,6 +65,8 @@ try{
  await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor();
  assert.equal(await frame.locator('#pitch').isEnabled(),true);assert.equal(await frame.locator('#expand').isEnabled(),true);
  assert.equal(await embeddedPage.evaluate(()=>window.reads),reads);assert.equal(await embeddedPage.evaluate(()=>window.transfers),0);
+ // Independent export must not read from or transfer to the editor.
+ const dl=embeddedPage.waitForEvent('download');await frame.locator('#savePNG').click();const exported=await dl;assert.ok(exported.suggestedFilename().endsWith('.png'));await frame.locator('#status').filter({hasText:'PNG listo'}).waitFor();assert.equal(await embeddedPage.evaluate(()=>window.transfers),0);assert.equal(await embeddedPage.evaluate(()=>window.reads),reads);
  assert.deepEqual(embeddedErrors,[]);await embeddedPage.close();
  console.log('PASS: simulated embedded editor, sliders remain enabled across idle timer, no extra reads or PSD transfers');
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

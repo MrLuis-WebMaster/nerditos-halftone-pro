@@ -17,14 +17,16 @@ export function filterRows(data,w,h){
  for(let y=0;y<h;y++){const a=y*stride,b=y*(stride+1);out[b]=1;for(let x=0;x<stride;x++)out[b+1+x]=data[a+x]-(x>=4?data[a+x-4]:0);}
  return out;
 }
-export async function encodePNG(w,h,dpi,bands){
+export async function encodePNG(w,h,dpi,bands,{onFinalize=()=>{}}={}){
  const parts=pngHeader(w,h,dpi),cs=new CompressionStream('deflate'),writer=cs.writable.getWriter(),reader=cs.readable.getReader();
- const consume=(async()=>{for(;;){const {value,done}=await reader.read();if(done)break;if(value.length)parts.push(...chunk('IDAT',value));}})();
+ let pending=[],pendingBytes=0;
+ const flush=()=>{if(pending.length){parts.push(new Blob(pending));pending=[];pendingBytes=0;}};
+ const consume=(async()=>{for(;;){const {value,done}=await reader.read();if(done)break;if(value.length){pending.push(...chunk('IDAT',value));pendingBytes+=value.length+12;if(pendingBytes>=1024*1024)flush()}}flush()})();
  // Attach handler immediately so an encoder failure cannot become an unhandled rejection.
  consume.catch(()=>{});
  let rows=0;
  try{for await(const band of bands){if(band.data.length!==w*band.height*4)throw Error('Bloque RGBA incorrecto');rows+=band.height;await writer.write(filterRows(band.data,w,band.height));}
- if(rows!==h)throw Error('Cantidad de filas incorrecta');await writer.close();await consume;
+ if(rows!==h)throw Error('Cantidad de filas incorrecta');onFinalize();await writer.close();await consume;
  }catch(e){await writer.abort(e).catch(()=>{});await reader.cancel(e).catch(()=>{});await consume.catch(()=>{});throw e;}
  parts.push(...chunk('IEND'));return new Blob(parts,{type:'image/png'});
 }

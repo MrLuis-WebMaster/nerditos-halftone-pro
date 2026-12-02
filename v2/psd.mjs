@@ -1,6 +1,6 @@
 // Adobe PSD v1: RGB/8, PackBits per channel row, user mask ID -2.
 const u16=n=>Uint8Array.of(n>>>8,n&255),u32=n=>Uint8Array.of(n>>>24,n>>>16,n>>>8,n),ascii=s=>Uint8Array.from(s,c=>c.charCodeAt(0)&127);
-const size=p=>p.reduce((n,a)=>n+a.length,0),pad=n=>new Uint8Array(n);
+const size=p=>p.reduce((n,a)=>n+(a.size??a.length),0),pad=n=>new Uint8Array(n);
 function flatten(p){const a=new Uint8Array(size(p));let i=0;for(const x of p){a.set(x,i);i+=x.length}return a}
 export function packBits(row){
  const out=new Uint8Array(row.length+Math.ceil(row.length/128)+1);let i=0,p=0;
@@ -12,15 +12,17 @@ export function packBits(row){
  }return out.slice(0,p);
 }
 class Channel {
- constructor(h){this.lengths=new Uint8Array(h*2);this.rows=[];this.bytes=0;this.n=0}
- push(row){const r=packBits(row);if(r.length>65535)throw Error('Fila PSD demasiado grande');this.lengths.set(u16(r.length),this.n++*2);this.rows.push(r);this.bytes+=r.length}
+ constructor(h,compact=false){this.lengths=new Uint8Array(h*2);this.rows=[];this.bytes=0;this.n=0;this.compact=compact;this.block=compact?new Uint8Array(1024*1024):null;this.used=0;}
+ flush(){if(this.used){this.rows.push(new Blob([this.block.subarray(0,this.used)]));this.used=0;}}
+ push(row){const r=packBits(row);if(r.length>65535||this.n>=this.lengths.length/2)throw Error('Fila PSD inválida');this.lengths.set(u16(r.length),this.n++*2);this.bytes+=r.length;if(this.compact){if(this.used+r.length>this.block.length)this.flush();this.block.set(r,this.used);this.used+=r.length;}else this.rows.push(r);}
+ seal(){if(this.compact){this.flush();this.block=null;}}
  get length(){return 2+this.lengths.length+this.bytes}
 }
 export class MaskedPSD{
- constructor(w,h,name,dpi=300){if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>30000||h>30000)throw Error('PSD estándar admite hasta 30000 px por lado');this.w=w;this.h=h;this.name=name.replace(/[^\x20-\x7e]/g,'?').slice(0,200);this.dpi=dpi;this.rows=0;this.channels=Array.from({length:5},()=>new Channel(h));}
+ constructor(w,h,name,dpi=300,{compact=false}={}){if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>30000||h>30000)throw Error('PSD estándar admite hasta 30000 px por lado');this.w=w;this.h=h;this.name=name.replace(/[^\x20-\x7e]/g,'?').slice(0,200);this.dpi=dpi;this.rows=0;this.channels=Array.from({length:5},()=>new Channel(h,compact));}
  push(rgba,mask){const w=this.w;if(rgba.length!==mask.length*4||mask.length%w)throw Error('Bloque PSD inválido');const row=new Uint8Array(w);for(let y=0;y<mask.length/w;y++){if(this.rows++>=this.h)throw Error('Exceso de filas PSD');for(let c=0;c<3;c++){for(let x=0;x<w;x++)row[x]=rgba[(y*w+x)*4+c];this.channels[c].push(row)}row.fill(255);this.channels[3].push(row);this.channels[4].push(mask.subarray(y*w,(y+1)*w));}}
  finish(){
-  if(this.rows!==this.h)throw Error('Faltan filas PSD');const {w,h,channels}=this,rect=[u32(0),u32(0),u32(h),u32(w)];
+  if(this.rows!==this.h)throw Error('Faltan filas PSD');const {w,h,channels}=this;for(const c of channels)c.seal();const rect=[u32(0),u32(0),u32(h),u32(w)];
   const name=ascii(this.name),pascal=flatten([Uint8Array.of(name.length),name,pad((4-(name.length+1)%4)%4)]);
   const maskData=flatten([...rect,Uint8Array.of(0,0),pad(2)]);
   const extra=flatten([u32(maskData.length),maskData,u32(0),pascal]);
@@ -33,6 +35,7 @@ export class MaskedPSD{
   if(size(parts)>=2147483647)throw Error('PSD supera 2 GB; reduce dimensiones o usa una región menor.');
   return parts;
  }
+ finishBlob(){return new Blob(this.finish(),{type:'image/vnd.adobe.photoshop'})}
 }
 
 export function inspectLayerMasks(bytes){
