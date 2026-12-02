@@ -85,8 +85,10 @@ export function groupStageScript(key,stage){
 export function selectProbeScript(key){
  return 'var d=find('+js(key)+');app.activeDocument=d;d.selection.select([[0,0],[2,0],[2,4],[0,4]],SelectionType.REPLACE,0,false);return true;';
 }
+// New art layers may be inserted inside the active group in Photopea.
+ // Move relative to the original first root layer, not relative to the Document.
 export function selectionLayerScript(state,name){
- return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+';if(!same(app.activeDocument,info(d)))throw Error("Cambiaste de documento.");exact(d,s);var b=d.selection.bounds;if(!b||b.length!==4||Number(b[2])<=Number(b[0])||Number(b[3])<=Number(b[1]))throw Error("Haz una selección de píxeles antes de continuar.");var l=d.artLayers.add();l.name='+js(name)+';d.activeLayer=l;var white=new SolidColor();white.rgb.red=255;white.rgb.green=255;white.rgb.blue=255;d.selection.fill(white,ColorBlendMode.NORMAL,100,false);return true;';
+ return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+',n='+js(name)+';if(!same(app.activeDocument,'+js(state.key)+'))throw Error("Cambiaste de documento.");exact(d,s);var b=d.selection.bounds;if(!b||b.length!==4||Number(b[2])<=Number(b[0])||Number(b[3])<=Number(b[1]))throw Error("Haz una selección de píxeles antes de continuar.");var anchor=d.layers[0];var l=d.artLayers.add();l.name=n;try{var hits=0;for(var i=0;i<d.layers.length;i++)if(String(d.layers[i].name)===n)hits++;if(hits===0)l.move(anchor,ElementPlacement.PLACEBEFORE);hits=0;for(var j=0;j<d.layers.length;j++)if(String(d.layers[j].name)===n)hits++;if(hits!==1||d.layers.length!==s.length+1)throw Error("No se pudo situar la selección fuera del grupo.");d.activeLayer=l;l.visible=true;var white=new SolidColor();white.rgb.red=255;white.rgb.green=255;white.rgb.blue=255;d.selection.fill(white,ColorBlendMode.NORMAL,100,false);}catch(e){l.remove();throw e;}return true;';
 }
 export function restoreActiveScript(state){
  return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+';exact(d,s);var i='+state.active+';if(i>=0&&i<d.layers.length)d.activeLayer=d.layers[i];return true;';
@@ -98,8 +100,8 @@ export async function captureSelection(bridge,state){
   const current=await readDocument(bridge,state.key),idx=current.layers.findIndex(l=>l.name===name);if(idx<0)throw Error('No se encontró la selección temporal.');
   return await capture(bridge,current,[idx]);
  }finally{
-  await bridge.script(removeNamedScript(state.key,name));
-  await bridge.script(restoreActiveScript(state));
+  if((await bridge.script(removeNamedScript(state.key,name))).value!==true)throw Error('No se confirmó la eliminación de la selección temporal.');
+  if((await bridge.script(restoreActiveScript(state))).value!==true)throw Error('No se confirmó la restauración de la capa activa.');
  }
 }
 export async function groupAndVerify(bridge,key,stage,verify){

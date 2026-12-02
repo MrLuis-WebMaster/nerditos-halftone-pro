@@ -29,7 +29,7 @@ try{
   const after=await readTabInventory(bridge,key);if(after.length!==baseline.length)throw Error('Auxiliary PSD remained open after '+tool);
   log('PASS: '+tool+' mask transfer, group, commit and tab cleanup');
  }
- await bridge.script(selectProbeScript(key));const s=await readDocument(bridge,key),sel=await captureSelection(bridge,s);
+ await bridge.script(selectProbeScript(key));const s=await readDocument(bridge,key);log('Capturing selection with operation group active');const sel=await captureSelection(bridge,s);const restored=await readDocument(bridge,key);if(JSON.stringify(restored.layers)!==JSON.stringify(s.layers)||restored.active!==s.active)throw Error('Selection capture did not restore original layers and active group');
  matchStats({w,h,...scan(stats(),Uint8Array.from({length:w*h},(_,i)=>i%4<2?255:0))},await pixels(sel));
  log('PASS: arbitrary selection capture');window.__liveResult={ok:true,logs};
 }catch(e){log('FAIL: '+(e.message||String(e)));window.__liveResult={ok:false,logs,error:e.message||String(e)}}

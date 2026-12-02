@@ -82,3 +82,6 @@ Preflight reads simple document/layer metadata in one script; classification is 
 
 ## 2.2.5 beta
 Live CI 46912946602 passed the seed PSD and tab inventory, then crashed inside the destination preparation script before binary import. Replace the complex root-layer search with a direct root-layer assignment guarded by document identity. Add regression assertions for unchanged layer order and visibility, nested active layers, and wrong-document rejection. The precise internal cause of Photopea's q1 exception is not confirmed; the next live run must validate the replacement. No checks are disabled.
+
+## 2.2.6 beta
+Live CI 46913446301 passed all three masked transfers, grouping, commit and tab cleanup on the 4x4 fixture. The remaining failure was selection capture after the active layer became a group. Place the selection scratch layer relative to the first root layer when it was created inside a group, check root ownership, remove it on fill failure, and confirm restoration. Mock regression covers nested insertion and failure. Live test still checks alpha and additionally compares layer state and active group after selection capture. Live confirmation remains pending.
