@@ -79,3 +79,6 @@ Local Node validation of the compact PSD writer succeeded at 8976 × 11216 using
 
 ## 2.2.4 beta
 Preflight reads simple document/layer metadata in one script; classification is in browser JS, not regex in Photopea. Lightweight reads time out after 25 seconds; slow binary import retains its longer timeout. Distinct status for reading PSD, opening auxiliary, duplication, cleanup, verification and commit. Ready exports can be downloaded during transfer. Retry reuses the generated files for the same source and revision, but does not retry a desynchronized bridge. The cause of the live editor q1 exception is not independently established.
+
+## 2.2.5 beta
+Live CI 46912946602 passed the seed PSD and tab inventory, then crashed inside the destination preparation script before binary import. Replace the complex root-layer search with a direct root-layer assignment guarded by document identity. Add regression assertions for unchanged layer order and visibility, nested active layers, and wrong-document rejection. The precise internal cause of Photopea's q1 exception is not confirmed; the next live run must validate the replacement. No checks are disabled.

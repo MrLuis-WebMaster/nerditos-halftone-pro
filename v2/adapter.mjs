@@ -39,13 +39,14 @@ export async function cleanupTransfer(bridge,target,before,w,h,name,temp=null){
  const r=await bridge.script(cleanupTransferScript(target,before,w,h,name,temp));
  if(r.value!==true)throw Error('No se confirmó el cierre del PSD temporal. Vuelve a tu diseño original.');
 }
-// Photopea can retain a nested active layer after grouping. Normalize the
-// insertion target to a root layer before opening an auxiliary PSD.
+// Keep host scripts simple: the interpreter crashed in the old destination
+// search. Select a known root layer by index, without break, object-truthiness,
+// nested layer inspection or identity comparison of layer wrappers.
 export function prepareDestinationScript(key){
- return 'var d=find('+js(key)+');if(!same(app.activeDocument,info(d)))throw Error("Vuelve al documento original.");if(!d.layers.length)throw Error("Documento sin capas.");var active=d.activeLayer,root=null;for(var i=0;i<d.layers.length;i++){if(d.layers[i]===active){root=active;break;}}if(!root){for(var j=0;j<d.layers.length;j++){var l=d.layers[j];if(!l.layers||!l.layers.length){root=l;break;}}if(!root)root=d.layers[0];d.activeLayer=root;}return true;';
+ return 'var d=find('+js(key)+');if(!same(app.activeDocument,'+js(key)+'))throw Error("Vuelve al documento original.");if(d.layers.length===0)throw Error("Documento sin capas.");d.activeLayer=d.layers[0];return true;';
 }
 export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhase=()=>{}}){
- onPhase('Comprobando pestañas de Photopea…');const before=await checkTransferState(bridge,key);onPhase('Preparando capa de destino…');if((await bridge.script(prepareDestinationScript(key),{timeoutMs:25000})).value!==true)throw Error('No se pudo preparar la capa de destino.');let temp=null,inserted=false,attempted=false;
+ onPhase('Comprobando pestañas de Photopea…');const before=await checkTransferState(bridge,key);onPhase('Preparando capa de destino…');if((await bridge.script(prepareDestinationScript(key),{timeoutMs:25000})).value!==true)throw Error('No se pudo preparar la capa de destino.');onPhase('Capa de destino preparada.');let temp=null,inserted=false,attempted=false;
  try{
   onPhase('Leyendo PSD para transferir · '+(blob.size/1048576).toFixed(1)+' MB…');const bytes=await blob.arrayBuffer();onPhase('Photopea está abriendo el PSD auxiliar…');attempted=true;rememberTransfer(bridge,{before,key,name});await bridge.call(bytes);onPhase('Identificando capa auxiliar…');
   for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];break;}

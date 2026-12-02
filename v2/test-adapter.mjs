@@ -39,6 +39,11 @@ check(isAuxiliaryDocument(orphan));check(blocksSource({},orphan));
 check(!isAuxiliaryDocument({...orphan,layers:[{name:'Original'}]}));check(!isAuxiliaryDocument({...orphan,key:{...orphan.key,name:'mi-diseno.psd'}}));
 console.log(checks+' checks including orphan PSD source protection');
 
-const rootGroup=d.layers[0];d.activeLayer=rootGroup.layers[0];run(prepareDestinationScript(state.key));check(d.layers.includes(d.activeLayer));check(d.activeLayer===orig||d.activeLayer===hidden);
+const rootGroup=d.layers[0];d.activeLayer=rootGroup.layers[0];run(prepareDestinationScript(state.key));check(d.layers.includes(d.activeLayer));check(d.activeLayer===rootGroup);
 d.activeLayer=rootGroup;run(prepareDestinationScript(state.key));check(d.activeLayer===rootGroup);
 console.log(checks+' checks including root insertion target after grouped operation');
+
+const destinationScript=prepareDestinationScript(state.key);check(!/\bbreak\b|\.layers\[i\]|root=null|if\(!root\)/.test(destinationScript));
+const rootBefore=d.layers.slice();run(destinationScript);check(d.layers.every((l,i)=>l===rootBefore[i])&&orig.visible&&!hidden.visible);
+app.activeDocument=extra;let wrongDoc=false;try{run(destinationScript)}catch(e){wrongDoc=e.message.includes('documento original')}check(wrongDoc);app.activeDocument=d;
+console.log(checks+' checks including minimal destination selection and unchanged layer visibility');
