@@ -1,4 +1,4 @@
-import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument,checkTransferState,isAuxiliaryDocument,blocksSource} from './adapter.mjs';
+import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument,checkTransferState,isAuxiliaryDocument,blocksSource,prepareDestinationScript} from './adapter.mjs';
 let checks=0;const check=x=>{if(!x)throw Error('Adapter check '+(checks+1));checks++};
 const state={key:{name:'x',source:'s',w:10,h:20},layers:[{name:'Top',visible:true},{name:'Hidden',visible:false}],active:0};
 check(sourceIndices(state,'active')[0]===0);check(String(sourceIndices(state,'visible'))==='0');check(String(resolveSources(state,['Hidden','Top']))==='1,0');
@@ -37,3 +37,7 @@ const orphan={key:{name:'file.psd',w:100,h:200,source:'temp'},layers:[{name:'NER
 check(isAuxiliaryDocument(orphan));check(blocksSource({},orphan));
 check(!isAuxiliaryDocument({...orphan,layers:[{name:'Original'}]}));check(!isAuxiliaryDocument({...orphan,key:{...orphan.key,name:'mi-diseno.psd'}}));
 console.log(checks+' checks including orphan PSD source protection');
+
+const rootGroup=d.layers[0];d.activeLayer=rootGroup.layers[0];run(prepareDestinationScript(state.key));check(d.layers.includes(d.activeLayer));check(d.activeLayer===orig||d.activeLayer===hidden);
+d.activeLayer=rootGroup;run(prepareDestinationScript(state.key));check(d.activeLayer===rootGroup);
+console.log(checks+' checks including root insertion target after grouped operation');

@@ -39,8 +39,13 @@ export async function cleanupTransfer(bridge,target,before,w,h,name,temp=null){
  const r=await bridge.script(cleanupTransferScript(target,before,w,h,name,temp));
  if(r.value!==true)throw Error('No se confirmó el cierre del PSD temporal. Vuelve a tu diseño original.');
 }
+// Photopea can retain a nested active layer after grouping. Normalize the
+// insertion target to a root layer before opening an auxiliary PSD.
+export function prepareDestinationScript(key){
+ return 'var d=find('+js(key)+');if(!same(app.activeDocument,info(d)))throw Error("Vuelve al documento original.");if(!d.layers.length)throw Error("Documento sin capas.");var active=d.activeLayer,root=null;for(var i=0;i<d.layers.length;i++){if(d.layers[i]===active){root=active;break;}}if(!root){for(var j=0;j<d.layers.length;j++){var l=d.layers[j];if(!l.layers||!l.layers.length){root=l;break;}}if(!root)root=d.layers[0];d.activeLayer=root;}return true;';
+}
 export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhase=()=>{}}){
- await checkTransferState(bridge,key);const before=await readTabInventory(bridge,key);let temp=null,inserted=false,attempted=false;
+ await checkTransferState(bridge,key);if((await bridge.script(prepareDestinationScript(key))).value!==true)throw Error('No se pudo preparar la capa de destino.');const before=await readTabInventory(bridge,key);let temp=null,inserted=false,attempted=false;
  try{
   onPhase('Transfiriendo máscara al diseño…');attempted=true;rememberTransfer(bridge,{before,key,name});await bridge.call(await blob.arrayBuffer());
   for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];break;}
@@ -74,7 +79,7 @@ export function isDiagnosticDocument(state){
 }
 
 export function groupStageScript(key,stage){
- return 'var d=find('+js(key)+'),n='+js(stage)+',gname=n+" GROUP",out=null;for(var i=0;i<d.layers.length;i++){if(String(d.layers[i].name)===gname)throw Error("Ya existe un grupo pendiente.");if(String(d.layers[i].name)===n)out=d.layers[i];}if(!out)throw Error("No hay capa pendiente.");var group=d.layerSets.add();group.name=gname;out.move(group,ElementPlacement.INSIDE);if(group.layers.length!==1||String(group.layers[0].name)!==n)throw Error("No se pudo organizar la máscara en un grupo.");group.layers[0].name="Resultado RGB + mascara";group.name=n;group.visible=true;d.activeLayer=group.layers[0];return true;';
+ return 'var d=find('+js(key)+'),n='+js(stage)+',gname=n+" GROUP",out=null;for(var i=0;i<d.layers.length;i++){if(String(d.layers[i].name)===gname)throw Error("Ya existe un grupo pendiente.");if(String(d.layers[i].name)===n)out=d.layers[i];}if(!out)throw Error("No hay capa pendiente.");var group=d.layerSets.add();group.name=gname;out.move(group,ElementPlacement.INSIDE);if(group.layers.length!==1||String(group.layers[0].name)!==n)throw Error("No se pudo organizar la máscara en un grupo.");group.layers[0].name="Resultado RGB + mascara";group.name=n;group.visible=true;d.activeLayer=group;return true;';
 }
 export function selectProbeScript(key){
  return 'var d=find('+js(key)+');app.activeDocument=d;d.selection.select([[0,0],[2,0],[2,4],[0,4]],SelectionType.REPLACE,0,false);return true;';

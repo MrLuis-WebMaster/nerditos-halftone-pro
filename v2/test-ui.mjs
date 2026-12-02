@@ -42,14 +42,24 @@ try{
  // document reads so idle polling regressions can be caught.
  const embeddedPage=await browser.newPage({viewport:{width:528,height:650}}),embeddedErrors=[];
  embeddedPage.on('pageerror',e=>embeddedErrors.push(e.message));
- const panel='http://127.0.0.1:'+server.address().port+'/index.html';
+ // Serve both origins through Playwright interception. Avoid a public HTTPS
+ // origin embedding loopback HTTP (Chromium local-network restrictions).
+ const panel='https://nerditos-panel.test/index.html';
+ await embeddedPage.route('https://nerditos-panel.test/**',async route=>{
+  const path=resolve(root,'.'+new URL(route.request().url()).pathname);
+  if(!path.startsWith(root+'/'))return route.fulfill({status:403,body:'invalid path'});
+  try{await route.fulfill({contentType:mime[extname(path)]||'application/octet-stream',body:await readFile(path)})}catch{await route.fulfill({status:404,body:'not found'})}
+ });
  await embeddedPage.route('https://www.photopea.com/**',route=>route.fulfill({contentType:'text/html',body:
   '<!doctype html><meta name="referrer" content="origin"><iframe id="panel" src="'+panel+'" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe><script>'+
-  'window.reads=0;window.transfers=0;const fixture='+JSON.stringify(png)+';const info={key:{source:"mock",name:"Original.psd",w:160,h:120,dpi:300},layers:[{name:"Background",visible:true}],active:0};'+
-  'window.addEventListener("message",e=>{if(e.source!==document.getElementById("panel").contentWindow)return;if(typeof e.data!=="string"){window.transfers++;return}const m=e.data.match(/NERDITOS_RPC:\\d+:/);if(!m)return;let value=true;if(e.data.includes("var active=-1")){window.reads++;value=JSON.stringify(info)}else if(e.data.includes("saveToOE")){const bytes=Uint8Array.from(atob(fixture),c=>c.charCodeAt(0));e.source.postMessage(bytes.buffer,e.origin)}e.source.postMessage(m[0]+JSON.stringify({ok:true,value}),e.origin);e.source.postMessage("done",e.origin)});</script>'}));
+  'window.reads=0;window.transfers=0;window.messages=[];const fixture='+JSON.stringify(png)+';const info={key:{source:"mock",name:"Original.psd",w:160,h:120,dpi:300},layers:[{name:"Background",visible:true}],active:0};'+
+  'window.addEventListener("message",e=>{if(e.source!==document.getElementById("panel").contentWindow||e.origin!=="https://nerditos-panel.test")return;if(typeof e.data!=="string"){window.transfers++;return}window.messages.push(e.data.slice(-300));const m=e.data.match(/NERDITOS_RPC:\\d+:/);if(!m)return;let value=true;if(e.data.includes("var active=-1")){window.reads++;value=JSON.stringify(info)}else if(e.data.includes("saveToOE")){const bytes=Uint8Array.from(atob(fixture),c=>c.charCodeAt(0));e.source.postMessage(bytes.buffer,e.origin)}e.source.postMessage(m[0]+JSON.stringify({ok:true,value}),e.origin);e.source.postMessage("done",e.origin)});</script>'}));
+ embeddedPage.on('console',m=>{if(m.type()==='error')console.log('Mock editor console: '+m.text())});
+ embeddedPage.on('requestfailed',r=>console.log('Mock request failed: '+r.url()+' '+r.failure()?.errorText));
  await embeddedPage.goto('https://www.photopea.com/');
  const frame=embeddedPage.frameLocator('#panel');
- await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor();
+ try{await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor({timeout:20000})}
+ catch(e){console.log('Mock parent messages:',await embeddedPage.evaluate(()=>({reads:window.reads,messages:window.messages})));console.log('Mock panel status:',await frame.locator('#status').textContent({timeout:2000}).catch(()=>'(panel inaccessible)'));console.log('Mock errors:',embeddedErrors);throw e}
  const reads=await embeddedPage.evaluate(()=>window.reads);
  await frame.locator('#pitch').evaluate(async el=>{for(let i=0;i<45;i++){el.value=String(4+i%25);el.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,80))}});
  await frame.locator('#previewState').filter({hasText:'Vista al día'}).waitFor();

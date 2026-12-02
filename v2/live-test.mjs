@@ -1,4 +1,4 @@
-import {Bridge,readDocument,capture,insertMasked,groupAndVerify,selectProbeScript,captureSelection} from './adapter.mjs';
+import {Bridge,readDocument,capture,insertMasked,groupAndVerify,selectProbeScript,captureSelection,finishScript,readTabInventory} from './adapter.mjs';
 import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
 import {maskTile,stats,scan,matchStats} from './domain.mjs';
 import {waitForEditor,PHOTOPEA_ORIGIN} from './live-handshake.mjs';
@@ -17,14 +17,17 @@ try{
  const bridge=new Bridge(window,host,origin);
  const original=await readDocument(bridge);if(!original||original.key.w!==w||original.key.h!==h||!original.layers.some(l=>l.name==='NERDITOS Live Source'))throw Error('Seed PSD not loaded correctly');const key=original.key;
  matchStats({w,h,...scan(stats(),sourceMask)},await pixels(await capture(bridge,original,[0])));log('PASS: source PSD alpha');
+ let previous='NERDITOS Live Source',maskCount=0;const baseline=await readTabInventory(bridge,key);
  for(const tool of ['halftone','alpha','color']){
   const name='NERDITOS Live '+tool,stage='PENDING '+tool,mask=maskTile(data,w,h,{tool,mode:'uniform',fabric:'#000000',tolerance:0,pitch:2,alphaMode:'strict'});
   const expected={w,h,...scan(stats(),mask)};if(!expected.opaque&&!expected.partial)throw Error('Test fixture produced no pixels');
   const verify=async b=>matchStats(expected,await pixels(b));
   await insertMasked(bridge,{key,blob:make(data,mask,w,h,name),w,h,name,stage,verify,onPhase:log});
   const grouped=await groupAndVerify(bridge,key,stage,verify);const bytes=await capture(bridge,grouped,null,'psd');
-  if(!inspectLayerMasks(new Uint8Array(await bytes.arrayBuffer())).some(l=>l.name==='Resultado RGB + mascara'&&l.hasMask))throw Error('Missing user mask for '+tool);
-  log('PASS: '+tool+' mask transfer and group');
+  const masks=inspectLayerMasks(new Uint8Array(await bytes.arrayBuffer())).filter(l=>l.name==='Resultado RGB + mascara'&&l.hasMask);if(masks.length!==++maskCount)throw Error('Missing new user mask for '+tool);
+  if((await bridge.script(finishScript(grouped,stage,name,[previous]))).value!==true)throw Error('Commit failed for '+tool);previous=name;
+  const after=await readTabInventory(bridge,key);if(after.length!==baseline.length)throw Error('Auxiliary PSD remained open after '+tool);
+  log('PASS: '+tool+' mask transfer, group, commit and tab cleanup');
  }
  await bridge.script(selectProbeScript(key));const s=await readDocument(bridge,key),sel=await captureSelection(bridge,s);
  matchStats({w,h,...scan(stats(),Uint8Array.from({length:w*h},(_,i)=>i%4<2?255:0))},await pixels(sel));
