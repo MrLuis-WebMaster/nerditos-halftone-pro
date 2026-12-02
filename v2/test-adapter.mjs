@@ -1,4 +1,4 @@
-import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument,checkTransferState,isAuxiliaryDocument,blocksSource,prepareDestinationScript} from './adapter.mjs';
+import {parseDocument,sourceIndices,resolveSources,visibilityScript,finishScript,restorePreviewScript,claimScript,duplicateScript,readScript,groupStageScript,cleanupTransferScript,isDiagnosticDocument,checkTransferState,transferInventoryScript,isAuxiliaryDocument,blocksSource,prepareDestinationScript} from './adapter.mjs';
 let checks=0;const check=x=>{if(!x)throw Error('Adapter check '+(checks+1));checks++};
 const state={key:{name:'x',source:'s',w:10,h:20},layers:[{name:'Top',visible:true},{name:'Hidden',visible:false}],active:0};
 check(sourceIndices(state,'active')[0]===0);check(String(sourceIndices(state,'visible'))==='0');check(String(resolveSources(state,['Hidden','Top']))==='1,0');
@@ -29,8 +29,9 @@ check(isDiagnosticDocument({key:{w:4,h:4},layers:[{name:'NERDITOS probe A abc123
 check(!isDiagnosticDocument({key:{w:100,h:4},layers:[{name:'NERDITOS probe A abc123'}]}));
 console.log(checks+' checks including temporary-tab ownership and cleanup');
 
-const readOnlyBridge={async script(body){if(!body.includes('NERDITOS probe'))throw Error('Unexpected mutation');return {value:'[]'}}};await checkTransferState(readOnlyBridge,state.key);check(true);
-let blocked=false;try{await checkTransferState({async script(){return {value:'["old.psd","old2.psd"]'}}},state.key)}catch(e){blocked=e.message.includes('2 PSD')}check(blocked);
+const readOnlyBridge={async script(body,options){check(!body.includes('NERDITOS probe')&&!body.includes('/^'));check(options.timeoutMs===25000);return {value:JSON.stringify([{key:state.key,names:['Top']}])}}};check((await checkTransferState(readOnlyBridge,state.key)).length===1);
+let blocked=false;try{await checkTransferState({async script(){return {value:JSON.stringify([{key:state.key,names:['Top']},{key:{name:'file.psd',source:'a',w:4,h:4},names:['NERDITOS probe A abc']},{key:{name:'file.psd',source:'b',w:10,h:20},names:['NERDITOS | Semitonos | abc123']}])}}},state.key)}catch(e){blocked=e.message.includes('2 PSD')}check(blocked);
+check(JSON.parse(run(transferInventoryScript(state.key))).some(d=>d.key.source===state.key.source));
 console.log(checks+' checks including old probe-tab guard');
 
 const orphan={key:{name:'file.psd',w:100,h:200,source:'temp'},layers:[{name:'NERDITOS | Semitonos | abc123',visible:true}]};

@@ -8,7 +8,7 @@ export function parseDocument(value){
  if(!s?.key||!Number.isFinite(s.key.w)||!Number.isFinite(s.key.h)||!Array.isArray(s.layers)||!s.layers.length||s.layers.some(l=>typeof l.name!=='string'||typeof l.visible!=='boolean'))throw Error('Photopea devolvió un documento inválido.');
  return s;
 }
-export async function readDocument(bridge,key=null){return parseDocument((await bridge.script(readScript(key))).value)}
+export async function readDocument(bridge,key=null){return parseDocument((await bridge.script(readScript(key),{timeoutMs:25000})).value)}
 export function visibilityScript(state,flags){return helpers+'var d=find('+js(state.key)+'),s='+js(state.layers)+',v='+js(flags)+';exact(d,s);for(var i=0;i<s.length;i++)d.layers[i].visible=v[i];return true;'}
 export function exportScript(key,format='png'){if(!['png','psd'].includes(format))throw Error('Formato inválido');return 'var d=find('+js(key)+');if(!same(app.activeDocument,'+js(key)+'))throw Error("Cambiaste de documento.");d.saveToOE('+js(format)+');return true;'}
 export async function capture(bridge,state,indices=null,format='png'){
@@ -45,9 +45,9 @@ export function prepareDestinationScript(key){
  return 'var d=find('+js(key)+');if(!same(app.activeDocument,info(d)))throw Error("Vuelve al documento original.");if(!d.layers.length)throw Error("Documento sin capas.");var active=d.activeLayer,root=null;for(var i=0;i<d.layers.length;i++){if(d.layers[i]===active){root=active;break;}}if(!root){for(var j=0;j<d.layers.length;j++){var l=d.layers[j];if(!l.layers||!l.layers.length){root=l;break;}}if(!root)root=d.layers[0];d.activeLayer=root;}return true;';
 }
 export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhase=()=>{}}){
- await checkTransferState(bridge,key);if((await bridge.script(prepareDestinationScript(key))).value!==true)throw Error('No se pudo preparar la capa de destino.');const before=await readTabInventory(bridge,key);let temp=null,inserted=false,attempted=false;
+ onPhase('Comprobando pestañas de Photopea…');const before=await checkTransferState(bridge,key);onPhase('Preparando capa de destino…');if((await bridge.script(prepareDestinationScript(key),{timeoutMs:25000})).value!==true)throw Error('No se pudo preparar la capa de destino.');let temp=null,inserted=false,attempted=false;
  try{
-  onPhase('Transfiriendo máscara al diseño…');attempted=true;rememberTransfer(bridge,{before,key,name});await bridge.call(await blob.arrayBuffer());
+  onPhase('Leyendo PSD para transferir · '+(blob.size/1048576).toFixed(1)+' MB…');const bytes=await blob.arrayBuffer();onPhase('Photopea está abriendo el PSD auxiliar…');attempted=true;rememberTransfer(bridge,{before,key,name});await bridge.call(bytes);onPhase('Identificando capa auxiliar…');
   for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];break;}
   if(!temp)throw Error('Photopea no confirmó el PSD auxiliar.');
   onPhase('Verificando máscara antes de transferir…');const ts=await readDocument(bridge,temp);await verify(await capture(bridge,ts,[0]),'PSD auxiliar');
@@ -55,7 +55,7 @@ export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhas
   if((await bridge.script(duplicateScript(key,temp,name,stage))).value!==true)throw Error('Photopea no confirmó la duplicación.');
   inserted=true;
  }finally{
-  if(attempted){await cleanupTransfer(bridge,key,before,w,h,name,temp);const after=await readTabInventory(bridge,key);if(after.some(t=>!before.some(b=>sameTarget(b,t))))throw Error('Photopea dejó una pestaña nueva sin identificar; no se harán más transferencias hasta cerrarla.');forgetTransfer(bridge);}
+  if(attempted&&!bridge.broken){onPhase('Cerrando PSD auxiliar…');await cleanupTransfer(bridge,key,before,w,h,name,temp);const after=await readTabInventory(bridge,key);if(after.some(t=>!before.some(b=>sameTarget(b,t))))throw Error('Photopea dejó una pestaña nueva sin identificar; no se harán más transferencias hasta cerrarla.');forgetTransfer(bridge);}
  }
  if(!inserted)throw Error('No se insertó la capa.');
  onPhase('Verificando la capa dentro del original…');const ds=await readDocument(bridge,key),idx=ds.layers.findIndex(l=>l.name===stage);
@@ -117,14 +117,18 @@ export function isAuxiliaryDocument(state){return !!state&&(isDiagnosticDocument
 export function blocksSource(bridge,state){if(!state)return false;if(isAuxiliaryDocument(state))return true;const p=pendingTransfer(bridge);return !!p&&state.layers.some(l=>l.name===p.name)&&!p.before.some(k=>sameTarget(k,state.key))}
 
 export async function readTabInventory(bridge,key){return parseInventory((await bridge.script(binaryInventoryScript(key))).value)}
+// Read only simple values inside Photopea. Classify names in browser JS.
+export function transferInventoryScript(key){
+ return 'var d=find('+js(key)+');if(!same(app.activeDocument,'+js(key)+'))throw Error("Vuelve al documento original.");var a=[];for(var i=0;i<app.documents.length;i++){var t=app.documents[i],k=info(t),names=[];for(var j=0;j<t.layers.length;j++)names.push(String(t.layers[j].name));a.push({key:k,names:names});}return JSON.stringify(a);';
+}
 export async function checkTransferState(bridge,key){
- const pending=pendingTransfer(bridge);if(pending){
-  const tabs=await readTabInventory(bridge,key);
-  if(tabs.some(t=>!pending.before.some(b=>sameTarget(b,t))))throw Error('Quedó una pestaña auxiliar sin cerrar. Cierra únicamente el PSD auxiliar de la operación anterior y vuelve al diseño original.');
-  forgetTransfer(bridge);
- }
- const reply=await bridge.script('var a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i];if(Number(d.width)===4&&Number(d.height)===4){for(var j=0;j<d.layers.length;j++){if(/^NERDITOS probe [AB] [a-z0-9]+$/.test(String(d.layers[j].name))){a.push(String(d.name));break;}}}else if(/^file(?:\\s*\\(\\d+\\))?\\.psd$/i.test(String(d.name))&&d.layers.length===1&&/^NERDITOS \\| (Semitonos|Limpiar alfa|Borrar color #[0-9a-f]{6}|Flujo \\d+ pasos) \\| [a-z0-9]+$/i.test(String(d.layers[0].name)))a.push(String(d.name));}return JSON.stringify(a);');
- let tests;try{tests=JSON.parse(reply.value)}catch{throw Error('No se pudo confirmar el estado de las pestañas.')}
- if(!Array.isArray(tests))throw Error('Inventario de pruebas inválido.');
+ const reply=await bridge.script(transferInventoryScript(key),{timeoutMs:25000});
+ let docs;try{docs=JSON.parse(reply.value)}catch{throw Error('Photopea no confirmó las pestañas abiertas.')}
+ if(!Array.isArray(docs)||!docs.length||docs.some(d=>!d?.key||!Array.isArray(d.names)||d.names.some(n=>typeof n!=='string')))throw Error('Inventario de documentos inválido.');
+ const tabs=parseInventory(JSON.stringify(docs.map(d=>d.key)));
+ const pending=pendingTransfer(bridge);
+ if(pending){if(tabs.some(t=>!pending.before.some(b=>sameTarget(b,t))))throw Error('Quedó una pestaña auxiliar sin cerrar. Cierra el PSD auxiliar y vuelve al diseño original.');forgetTransfer(bridge);}
+ const tests=docs.filter(d=>isAuxiliaryDocument({key:d.key,layers:d.names.map(name=>({name}))}));
  if(tests.length)throw Error('Hay '+tests.length+' PSD auxiliares o de diagnóstico abiertos. Ciérralos sin guardar si no los modificaste y vuelve a tu diseño.');
+ return tabs;
 }
