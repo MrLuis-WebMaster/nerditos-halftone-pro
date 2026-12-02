@@ -62,3 +62,5 @@ Prepare hasta 12 pasos, cambie sus parámetros y su orden. La vista auxiliar com
 
 ## 2.2.1 beta
 Removed the separate canvas-preview transfer. Only a trusted confirmation in the review dialog initiates the final transfer. A session-storage journal tracks the original and temporary layer across panel recreation when storage is available. Recognizable orphan transfer PSDs cannot become source documents; ordinary user files named file.psd are not blocked based on filename alone. No automatic closing of pre-existing files. Final apply still uses one transient PSD via Photopea binary messaging; actual editor closure remains unverified.
+
+Live CI: follow the documented ready `done` signal before posting any scripts, then verify a single echo/done round trip. Seed a disposable PSD via the API `files` configuration, using default environment settings; log each stage as it happens and enforce a Node wall-clock deadline. This does not suppress failures or certify Photopea compatibility until the live job actually passes.

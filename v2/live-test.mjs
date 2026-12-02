@@ -3,16 +3,19 @@ import {MaskedPSD,inspectLayerMasks} from './psd.mjs';
 import {maskTile,stats,scan,matchStats} from './domain.mjs';
 import {waitForEditor,PHOTOPEA_ORIGIN} from './live-handshake.mjs';
 const origin=PHOTOPEA_ORIGIN,host=document.querySelector('iframe').contentWindow,logs=[];
-function log(s){logs.push(s);document.querySelector('pre').textContent=logs.join('\n')}
+function log(s){logs.push(s);console.log('[DTF live] '+s);document.querySelector('pre').textContent=logs.join('\n')}
 async function pixels(blob){const b=await createImageBitmap(blob);const c=new OffscreenCanvas(b.width,b.height),ctx=c.getContext('2d');ctx.drawImage(b,0,0);const data=ctx.getImageData(0,0,b.width,b.height).data;const v={w:b.width,h:b.height,...scan(stats(),Uint8Array.from({length:b.width*b.height},(_,i)=>data[i*4+3]))};b.close();return v}
 function make(data,mask,w,h,name){const p=new MaskedPSD(w,h,name);p.push(data,mask);return new Blob(p.finish(),{type:'image/vnd.adobe.photoshop'})}
 try{
- await waitForEditor({frame:document.querySelector('iframe'),log});
- const bridge=new Bridge(window,host,origin),w=4,h=4,data=new Uint8ClampedArray(w*h*4);
+ const w=4,h=4,data=new Uint8ClampedArray(w*h*4);
  for(let i=0;i<w*h;i++){data[i*4]=i%4===0?0:220;data[i*4+1]=i%4===0?0:60;data[i*4+2]=i%4===0?0:90;data[i*4+3]=i%3===0?128:255}
  const sourceMask=Uint8Array.from({length:w*h},(_,i)=>data[i*4+3]);
- await bridge.call(await make(data,sourceMask,w,h,'NERDITOS Live Source').arrayBuffer());
- const original=await readDocument(bridge);if(!original)throw Error('No source document');const key=original.key;
+ const seed=new Uint8Array(await make(data,sourceMask,w,h,'NERDITOS Live Source').arrayBuffer());
+ const uri='data:application/octet-stream;base64,'+btoa(String.fromCharCode(...seed));
+ log('Starting Photopea with a small PSD fixture');
+ await waitForEditor({frame:document.querySelector('iframe'),log,files:[uri]});
+ const bridge=new Bridge(window,host,origin);
+ const original=await readDocument(bridge);if(!original||original.key.w!==w||original.key.h!==h||!original.layers.some(l=>l.name==='NERDITOS Live Source'))throw Error('Seed PSD not loaded correctly');const key=original.key;
  matchStats({w,h,...scan(stats(),sourceMask)},await pixels(await capture(bridge,original,[0])));log('PASS: source PSD alpha');
  for(const tool of ['halftone','alpha','color']){
   const name='NERDITOS Live '+tool,stage='PENDING '+tool,mask=maskTile(data,w,h,{tool,mode:'uniform',fabric:'#000000',tolerance:0,pitch:2,alphaMode:'strict'});
