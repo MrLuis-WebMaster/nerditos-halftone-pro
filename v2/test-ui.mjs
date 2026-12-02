@@ -1,0 +1,32 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {resolve,extname} from 'node:path';
+const root=resolve('.');
+const mime={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css'};
+const server=createServer(async(req,res)=>{try{const p=resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!p.startsWith(root+'/'))throw Error('Path');const data=await readFile(p);res.setHeader('Content-Type',mime[extname(p)]||'application/octet-stream');res.end(data)}catch{res.statusCode=404;res.end('not found')}});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:360,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
+ const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=160;c.height=120;const x=c.getContext('2d');x.fillStyle='#e43a55';x.fillRect(0,0,90,120);x.fillStyle='rgba(0,0,0,.5)';x.fillRect(90,0,70,120);return c.toDataURL('image/png').split(',')[1]});
+ await page.locator('#file').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.waitForFunction(()=>!document.querySelector('#apply').disabled);
+ await page.locator('#queueAdd').click();await page.locator('[data-tool="color"]').click();await page.locator('[data-tool="alpha"]').click();
+ assert.equal(await page.locator('#queueList .step-row').count(),3);
+ assert.ok(await page.locator('#queueList').getByRole('button',{name:'Subir paso'}).first().isDisabled());
+ await page.locator('#queueList .step-row').nth(2).getByRole('button',{name:'Subir paso'}).click();
+ await page.locator('#expand').click();await page.waitForFunction(()=>!document.querySelector('[data-view="confirm"]').disabled);
+ assert.equal(await page.locator('#reviewDialog').evaluate(e=>e.open),true);
+ await page.locator('[data-compare="result"]').click();await page.locator('[data-view="zoom"]').selectOption('2');
+ await page.waitForFunction(()=>document.querySelector('[data-view="note"]').textContent.includes('Detalle real'));
+ assert.equal(await page.locator('[data-view="canvas"]').evaluate(c=>c.width),160);
+ await page.locator('[data-view="close"]').click();
+ assert.equal(await page.locator('#reviewDialog').evaluate(e=>e.open),false);
+ await page.locator('#queueClear').click();assert.equal(await page.locator('#queueList .step-row').count(),0);
+ await page.locator('[data-tool="alpha"]').click();await page.locator('#apply').click();await page.waitForFunction(()=>!document.querySelector('[data-view="confirm"]').disabled);
+ await page.locator('[data-view="confirm"]').click();await page.waitForFunction(()=>!document.querySelector('#savePNG').disabled);
+ assert.ok((await page.locator('#status').textContent()).includes('preparados'));assert.deepEqual(errors,[]);
+ console.log('PASS: standalone UI, 360px, reorder, compare, detail 200%, confirm and export');
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

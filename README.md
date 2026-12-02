@@ -56,3 +56,6 @@ CI live readiness uses a listener registered before editor navigation and a real
 
 ## 2.1.2 beta
 User-facing panel no longer includes probe code. Diagnostics read only. In-panel live preview does not open tabs; explicit canvas preview and apply each use one PSD transfer. Transfer journal blocks repeated transfers if a previous auxiliary remains. Legacy 4x4 probe documents must be closed by the user. A single transient masked PSD is still required by the binary transfer method. Live validation remains pending.
+
+## 2.2.0 beta — secuencias y visor
+Prepare hasta 12 pasos, cambie sus parámetros y su orden. La vista auxiliar combina los pasos pendientes; la confirmación aplica solo el primero, preservando una máscara por paso y evitando transferencias automáticas. Tras verificar la inserción, el resultado PNG se usa como origen siguiente; actualice el origen después de editar a mano en Photopea. Editar una operación crea una nueva versión sin recalcular sus descendientes. El visor tiene comparación, fondo y detalle de píxeles 100/200/400%; pantalla completa y ventana externa explícita dependen de permisos del navegador. La vista general es aproximada; el detalle usa regiones a resolución original. Las pruebas de integración en Photopea real siguen pendientes.

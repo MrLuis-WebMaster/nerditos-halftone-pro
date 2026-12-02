@@ -1,9 +1,21 @@
 import {maskTile,normalize,scan,stats,restrictMask} from './domain.mjs';
+import {pipelineMask} from './pipeline.mjs';
 import {MaskedPSD} from './psd.mjs';
 import {encodePNG} from '../png.mjs';
 self.onmessage=async({data:m})=>{
  let bmp,selectionBmp;try{
- if(m.kind==='preview'){const a=new Uint8ClampedArray(m.data),mask=maskTile(a,m.w,m.h,m.options,m.x||0,m.y||0,m.proxy);restrictMask(mask,a,m.selection);for(let i=0;i<mask.length;i++)a[i*4+3]=mask[i];self.postMessage({kind:'preview',data:a.buffer,w:m.w,h:m.h},[a.buffer]);return}
+ if(m.kind==='preview'){
+  const a=new Uint8ClampedArray(m.data),r=pipelineMask(a,m.w,m.h,m.steps||[m.options],{x:m.x||0,y:m.y||0,scale:m.scale??(m.options?.proxyPitch/m.options?.pitch||1),approximate:!!m.proxy,selection:m.selection});
+  self.postMessage({kind:'preview',data:r.data.buffer,w:m.w,h:m.h},[r.data.buffer]);return;
+ }
+ if(m.kind==='detail'){
+  const {x,y,w,h}=m.region;if(![x,y,w,h].every(Number.isInteger)||x<0||y<0||w<1||h<1||w*h>1024*1024)throw Error('Región de vista inválida.');
+  bmp=await createImageBitmap(m.blob,x,y,w,h);
+  const c=new OffscreenCanvas(w,h),ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bmp,0,0);const a=ctx.getImageData(0,0,w,h).data;let selection=null;
+  if(m.selectionBlob){selectionBmp=await createImageBitmap(m.selectionBlob,x,y,w,h);ctx.clearRect(0,0,w,h);ctx.drawImage(selectionBmp,0,0);const s=ctx.getImageData(0,0,w,h).data;selection=Uint8Array.from({length:w*h},(_,i)=>s[4*i+3])}
+  const r=pipelineMask(a,w,h,m.steps||[m.options],{x,y,selection});
+  self.postMessage({kind:'detail',original:a.buffer,data:r.data.buffer,w,h,region:m.region},[a.buffer,r.data.buffer]);return;
+ }
  bmp=await createImageBitmap(m.blob);const w=bmp.width,h=bmp.height,o=normalize(m.options),s=stats(),bandH=Math.max(1,Math.min(64,Math.floor(1048576/w))),tw=Math.min(2048,w),cv=new OffscreenCanvas(tw,bandH),ctx=cv.getContext('2d',{willReadFrequently:true}),psd=m.kind==='build'?new MaskedPSD(w,h,m.name,o.dpi):null;
  if(m.selectionBlob){selectionBmp=await createImageBitmap(m.selectionBlob);if(selectionBmp.width!==w||selectionBmp.height!==h)throw Error('Selección de tamaño incorrecto.');}const sc=selectionBmp?new OffscreenCanvas(tw,bandH).getContext('2d',{willReadFrequently:true}):null;
  async function* bands(){
