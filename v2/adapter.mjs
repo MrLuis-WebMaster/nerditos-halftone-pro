@@ -42,7 +42,7 @@ export async function cleanupTransfer(bridge,target,before,w,h,name,temp=null){
 export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhase=()=>{}}){
  await checkTransferState(bridge,key);const before=await readTabInventory(bridge,key);let temp=null,inserted=false,attempted=false;
  try{
-  onPhase('Transfiriendo máscara al diseño…');attempted=true;transferJournal.set(bridge,{before});await bridge.call(await blob.arrayBuffer());
+  onPhase('Transfiriendo máscara al diseño…');attempted=true;rememberTransfer(bridge,{before,key,name});await bridge.call(await blob.arrayBuffer());
   for(let i=0;i<40;i++){const v=(await bridge.script(claimScript(before,w,h,name))).value;if(v==='WAIT'){await new Promise(r=>setTimeout(r,150));continue}temp=parseInventory('['+v+']')[0];break;}
   if(!temp)throw Error('Photopea no confirmó el PSD auxiliar.');
   onPhase('Verificando máscara antes de transferir…');const ts=await readDocument(bridge,temp);await verify(await capture(bridge,ts,[0]),'PSD auxiliar');
@@ -50,7 +50,7 @@ export async function insertMasked(bridge,{key,blob,w,h,name,stage,verify,onPhas
   if((await bridge.script(duplicateScript(key,temp,name,stage))).value!==true)throw Error('Photopea no confirmó la duplicación.');
   inserted=true;
  }finally{
-  if(attempted){await cleanupTransfer(bridge,key,before,w,h,name,temp);const after=await readTabInventory(bridge,key);if(after.some(t=>!before.some(b=>sameTarget(b,t))))throw Error('Photopea dejó una pestaña nueva sin identificar; no se harán más transferencias hasta cerrarla.');transferJournal.delete(bridge);}
+  if(attempted){await cleanupTransfer(bridge,key,before,w,h,name,temp);const after=await readTabInventory(bridge,key);if(after.some(t=>!before.some(b=>sameTarget(b,t))))throw Error('Photopea dejó una pestaña nueva sin identificar; no se harán más transferencias hasta cerrarla.');forgetTransfer(bridge);}
  }
  if(!inserted)throw Error('No se insertó la capa.');
  onPhase('Verificando la capa dentro del original…');const ds=await readDocument(bridge,key),idx=ds.layers.findIndex(l=>l.name===stage);
@@ -104,16 +104,22 @@ export async function groupAndVerify(bridge,key,stage,verify){
  return state;
 }
 
-const transferJournal=new WeakMap();
+const transferJournal=new WeakMap(),journalKey='nerditos-transfer-pending-v221';
+function pendingTransfer(bridge){let p=transferJournal.get(bridge);if(p)return p;try{p=JSON.parse(sessionStorage.getItem(journalKey)||'null');if(p&&Array.isArray(p.before)&&p.key&&typeof p.name==='string')return p}catch{}return null}
+function rememberTransfer(bridge,p){transferJournal.set(bridge,p);try{sessionStorage.setItem(journalKey,JSON.stringify(p))}catch{}}
+function forgetTransfer(bridge){transferJournal.delete(bridge);try{sessionStorage.removeItem(journalKey)}catch{}}
+export function isAuxiliaryDocument(state){return !!state&&(isDiagnosticDocument(state)||(/^file(?:\s*\(\d+\))?\.psd$/i.test(state.key.name)&&state.layers.length===1&&/^NERDITOS \| (Semitonos|Limpiar alfa|Borrar color #[0-9a-f]{6}|Flujo \d+ pasos) \| [a-z0-9]+$/i.test(state.layers[0].name)))}
+export function blocksSource(bridge,state){if(!state)return false;if(isAuxiliaryDocument(state))return true;const p=pendingTransfer(bridge);return !!p&&state.layers.some(l=>l.name===p.name)&&!p.before.some(k=>sameTarget(k,state.key))}
+
 export async function readTabInventory(bridge,key){return parseInventory((await bridge.script(binaryInventoryScript(key))).value)}
 export async function checkTransferState(bridge,key){
- const pending=transferJournal.get(bridge);if(pending){
+ const pending=pendingTransfer(bridge);if(pending){
   const tabs=await readTabInventory(bridge,key);
   if(tabs.some(t=>!pending.before.some(b=>sameTarget(b,t))))throw Error('Quedó una pestaña auxiliar sin cerrar. Cierra únicamente el PSD auxiliar de la operación anterior y vuelve al diseño original.');
-  transferJournal.delete(bridge);
+  forgetTransfer(bridge);
  }
- const reply=await bridge.script('var a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i];if(Number(d.width)===4&&Number(d.height)===4){for(var j=0;j<d.layers.length;j++){if(/^NERDITOS probe [AB] [a-z0-9]+$/.test(String(d.layers[j].name))){a.push(String(d.name));break;}}}}return JSON.stringify(a);');
+ const reply=await bridge.script('var a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i];if(Number(d.width)===4&&Number(d.height)===4){for(var j=0;j<d.layers.length;j++){if(/^NERDITOS probe [AB] [a-z0-9]+$/.test(String(d.layers[j].name))){a.push(String(d.name));break;}}}else if(/^file(?:\\s*\\(\\d+\\))?\\.psd$/i.test(String(d.name))&&d.layers.length===1&&/^NERDITOS \\| (Semitonos|Limpiar alfa|Borrar color #[0-9a-f]{6}|Flujo \\d+ pasos) \\| [a-z0-9]+$/i.test(String(d.layers[0].name)))a.push(String(d.name));}return JSON.stringify(a);');
  let tests;try{tests=JSON.parse(reply.value)}catch{throw Error('No se pudo confirmar el estado de las pestañas.')}
  if(!Array.isArray(tests))throw Error('Inventario de pruebas inválido.');
- if(tests.length)throw Error('Hay '+tests.length+' PSD de diagnóstico antiguos abiertos. Ciérralos sin guardar si no los modificaste y vuelve a tu diseño.');
+ if(tests.length)throw Error('Hay '+tests.length+' PSD auxiliares o de diagnóstico abiertos. Ciérralos sin guardar si no los modificaste y vuelve a tu diseño.');
 }
