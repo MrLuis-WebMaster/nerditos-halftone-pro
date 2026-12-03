@@ -1,6 +1,29 @@
 import {screenRank} from '../engine.mjs';
 export const presets=[['Negro','#171717'],['Blanco','#ffffff'],['Rojo','#d52232'],['Verde','#218347'],['Azul','#2358c6'],['Marino','#142541'],['Gris','#777777'],['Hueso','#eee1ce'],['Chocolate','#694532'],['Rosado','#ec9db3'],['Amarillo','#f2cc32'],['Morado','#783dab']];
 export const initial={tool:'halftone',fabric:'#171717',mode:'fabric',pitch:8,angle:45,shape:'round',density:100,strength:100,tolerance:8,gamma:1,alphaMode:'strict',cutoff:128,dpi:300};
+export const tasteFields=['mode','shape','pitch','angle','density','strength','gamma','tolerance','fabric'];
+export function defaultTastes(){
+ return [
+  {id:'fino',name:'Fino',options:{pitch:4,angle:45,shape:'round',density:85,strength:100,mode:'fabric',gamma:1,tolerance:8,fabric:'#171717'}},
+  {id:'medio',name:'Medio',options:{pitch:8,angle:45,shape:'round',density:100,strength:100,mode:'fabric',gamma:1,tolerance:8,fabric:'#171717'}},
+  {id:'grueso',name:'Grueso',options:{pitch:16,angle:22,shape:'round',density:120,strength:100,mode:'fabric',gamma:1,tolerance:8,fabric:'#171717'}},
+  {id:'suave',name:'Suave',options:{pitch:10,angle:45,shape:'round',density:70,strength:60,mode:'fabric',gamma:1.4,tolerance:8,fabric:'#171717'}}
+ ].map(t=>({id:t.id,name:t.name,options:normalize({...t.options,tool:'halftone'})}));
+}
+export function sameTaste(a,b){const x=normalize({...a,tool:'halftone'}),y=normalize({...b,tool:'halftone'});return tasteFields.every(k=>x[k]===y[k])}
+export function parseTastes(raw){
+ if(!Array.isArray(raw))return defaultTastes();
+ const out=[],seen=new Set();
+ for(const item of raw){
+  if(!item||typeof item.name!=='string')continue;
+  const name=item.name.trim().replace(/\s+/g,' ').slice(0,24);
+  const id=typeof item.id==='string'&&/^[a-z0-9]{2,16}$/i.test(item.id)?item.id:'';
+  if(!name||!id||seen.has(name.toLowerCase()))continue;
+  try{out.push({id,name,options:normalize({...item.options,tool:'halftone'})});seen.add(name.toLowerCase())}catch{}
+ }
+ return out.slice(0,12);
+}
+export function readNumber(raw){const s=String(raw??'').trim().replace(',','.');if(!s)return null;const n=Number(s);return Number.isFinite(n)?n:null}
 const limit=(x,a,b,d)=>Number.isFinite(Number(x))?Math.min(b,Math.max(a,Number(x))):d;
 export function normalize(input={}){
  const o={...initial,...input};if(!['halftone','alpha','color'].includes(o.tool))throw Error('Herramienta inválida');

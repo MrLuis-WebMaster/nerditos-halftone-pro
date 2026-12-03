@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep,mergeOperations,pruneOperations,applyFailureLead,idleLimit} from './pipeline.mjs';
-import {maskTile,printCentimeters,decodedMegabytes} from './domain.mjs';
+import {maskTile,printCentimeters,decodedMegabytes,defaultTastes,parseTastes,sameTaste,readNumber} from './domain.mjs';
 const a=Uint8ClampedArray.of(255,0,0,255,0,0,0,128,10,20,30,200,255,255,255,0);
 const steps=[{tool:'color',fabric:'#000000',tolerance:0},{tool:'alpha',alphaMode:'threshold',cutoff:150}];
 const r=pipelineMask(a,4,1,steps);
@@ -31,4 +31,7 @@ assert.match(applyFailureLead({preview:true,transferred:true}),/Vista no aplicad
 assert.equal(printCentimeters(12000,300),'101.6');assert.equal(printCentimeters(8000,300),'67.7');assert.equal(printCentimeters(12000,600),'50.8');assert.equal(printCentimeters(160,300),'1.35');
 assert.equal(decodedMegabytes(12000,12000),549);assert.equal(decodedMegabytes(12000,8000),366);
 assert.equal(idleLimit('Terminando compresión PNG…'),600000);assert.equal(idleLimit('Procesando píxeles y máscara…'),120000);
+assert.equal(defaultTastes().length,4);assert.equal(sameTaste(defaultTastes()[1].options,{tool:'halftone',pitch:8,dpi:1200}),true);
+assert.equal(parseTastes([{id:'mio',name:' Mi trama ',options:{pitch:12,tool:'halftone'}},{id:'x',name:'Mi trama'},{name:'Sin id'}]).length,1);
+assert.equal(parseTastes([{id:'mio',name:' Mi trama ',options:{pitch:12}}])[0].options.pitch,12);assert.equal(readNumber('1,5'),1.5);assert.equal(readNumber(''),null);
 console.log('PASS: chained masks, region coordinates, selection, history, ordering and settings import');

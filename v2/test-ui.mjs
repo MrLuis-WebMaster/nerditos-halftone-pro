@@ -27,6 +27,14 @@ try{
  assert.ok(before.y>=0&&before.y+before.height<650);assert.ok(actionBefore.y+actionBefore.height<=650);
  await page.locator('#workspaceScroll').evaluate(el=>el.scrollTop=el.scrollHeight);const after=await page.locator('.preview-panel').boundingBox();assert.equal(before.y,after.y);assert.equal((await page.locator('#apply').boundingBox()).y,actionBefore.y);assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),true);
  await page.locator('#workspaceScroll').evaluate(el=>el.scrollTop=0);
+ await page.locator('#pitchNum').fill('12');await page.locator('#pitchNum').blur();
+ await page.waitForFunction(()=>document.querySelector('#pitch').value==='12');
+ await page.locator('#tasteName').fill('Mi trama');await page.locator('#saveTaste').click();
+ await page.locator('#pitch').evaluate(el=>{el.value='8';el.dispatchEvent(new Event('input',{bubbles:true}))});
+ await page.getByRole('button',{name:'Mi trama',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#pitch').value==='12'&&document.querySelector('#status').textContent.includes('Mi trama'));
+ await page.getByRole('button',{name:'Fino',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#pitch').value==='4');
  await page.locator('#pitch').evaluate(el=>{for(let i=0;i<120;i++){el.value=String(3+i%45);el.dispatchEvent(new Event('input',{bubbles:true}))}});
  await page.waitForFunction(()=>document.querySelector('#previewState').textContent==='Vista al día');assert.equal(await page.locator('#pitch').isEnabled(),true);await page.setViewportSize({width:360,height:900});assert.equal(await page.locator('#expand').isEnabled(),true);
  await page.locator('#queueAdd').click();await page.locator('[data-tool="color"]').click();await page.locator('[data-tool="alpha"]').click();

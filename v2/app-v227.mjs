@@ -1,13 +1,16 @@
 import {createLatestPreview} from './preview-scheduler.mjs';
 import {stepTitle,describeStep,sortedHistory,moveStep,mergeOperations,pruneOperations,applyFailureLead,idleLimit} from './pipeline.mjs';
 import {createViewer} from './viewer-v222.mjs';
-import {initial,normalize,presets,label,matchStats,sampleOpaqueColor,printCentimeters,decodedMegabytes} from './domain.mjs';
+import {initial,normalize,presets,label,matchStats,sampleOpaqueColor,printCentimeters,decodedMegabytes,defaultTastes,parseTastes,sameTaste,readNumber} from './domain.mjs';
 import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,captureSelection,groupAndVerify,blocksSource,checkTransferState,readTabInventory} from './adapter.mjs?rev=227';
 const $=id=>document.getElementById(id),embedded=parent!==window,origin=(()=>{try{const o=new URL(document.referrer).origin;return ['https://www.photopea.com','https://photopea.com'].includes(o)?o:'https://www.photopea.com'}catch{return 'https://www.photopea.com'}})(),bridge=embedded?new Bridge(window,parent,origin,{timeoutMs:180000}):null;
 const titles={halftone:'Semitonos',alpha:'Borrar semitransparencias',color:'Borrar color'},actions={halftone:'Aplicar semitonos',alpha:'Borrar semitransparencias',color:'Borrar color seleccionado'};
 const byTool=Object.fromEntries(Object.keys(titles).map(t=>[t,{...initial,tool:t}]));let tool='halftone',src=null,doc=null,busy=false,activeWorker=null,liveTimer=null,revision=0,previewImage=null,showOriginal=false,previewRecord=null,lastResult=null,editing=null,lastApplied=null,sourceMode='active',errorText='',connecting=false;
 function loadStore(){try{return JSON.parse(localStorage.getItem('nerditos-v2-operations')||'{}')||{}}catch{return {}}}
-let prepared=null,exportRevision=-1,records=loadStore(),queue=[],queueEdit=-1,chosenSourceName=null,viewer=null,previewReadyRev=-1,previewError=false,sourceSerial=0,previewAckKey=-1;
+let prepared=null,exportRevision=-1,records=loadStore(),queue=[],queueEdit=-1,chosenSourceName=null,viewer=null,previewReadyRev=-1,previewError=false,sourceSerial=0,previewAckKey=-1,tastes=loadTastes();
+const numberFields={pitch:[2,300,1],density:[0,200,1],strength:[0,100,1],tolerance:[0,100,1],angle:[0,180,1],gamma:[.25,3,.05]};
+function loadTastes(){try{const raw=localStorage.getItem('nerditos-v2-tastes');return raw==null?defaultTastes():parseTastes(JSON.parse(raw))}catch{return defaultTastes()}}
+function persistTastes(){try{localStorage.setItem('nerditos-v2-tastes',JSON.stringify(tastes))}catch{status('No se pudieron guardar los gustos en este navegador.',true)}}
 const previewController=createLatestPreview({makeWorker:()=>new Worker(new URL('./worker-v227.mjs',import.meta.url),{type:'module'}),onResult:(m,rev)=>{if(m.kind==='need-source'){previewAckKey=-1;if(rev===revision&&src)sendPreview();return;}if(rev!==revision||!src||m.kind!=='preview')return;previewAckKey=sourceSerial;previewImage=new ImageData(new Uint8ClampedArray(m.data),m.w,m.h);previewReadyRev=rev;previewError=false;draw();viewer?.update()},onError:(e,rev)=>{previewAckKey=-1;if(rev!==revision)return;previewError=true;$('previewState').textContent=e.message;$('retryPreview').hidden=false;log(e.message);viewer?.update()},onState:pending=>{if(previewError)return;$('previewState').textContent=pending?'Actualizando…':src&&previewReadyRev===revision?'Vista al día':src?'Vista pendiente':'Sin diseño';$('retryPreview').hidden=true}});
 function selectionDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('nerditos-dtf-v2',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('selections'))q.result.createObjectStore('selections')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
 async function selectionSnapshot(key,blob){
@@ -21,7 +24,7 @@ function sendPreview(){if(!src){cancelPreview();return}const p=src.proxy,scale=s
 function log(s){$('log').textContent=(new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent).slice(0,5000)}
 function setBusy(v){busy=v;if(v)cancelPreview();else if(src&&previewReadyRev!==revision&&!previewController.isPending()&&!previewError)changed(true);buttons()}
 function buttons(){
- for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#reset,#source,#sync,#edit,#history,#hideSource,#diagnostic,#file,#exportSettings,#importSettings,#retryPreview,#queueAdd,#queueClear,#expand,#useResult,[data-queue],[data-history]'))b.disabled=busy||connecting||b.dataset.boundary==='1';
+ for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#tastes button,#saveTaste,#reset,#source,#sync,#edit,#history,#hideSource,#diagnostic,#file,#exportSettings,#importSettings,#retryPreview,#queueAdd,#queueClear,#expand,#useResult,[data-queue],[data-history]'))b.disabled=busy||connecting||b.dataset.boundary==='1';
  $('apply').disabled=busy||connecting||!src;$('apply').textContent=queue.length?'Revisar secuencia ('+queue.length+')':'Revisar resultado';$('apply').title=src?'Abrir la revisión antes de modificar el PSD':embedded?'Vincula un diseño para poder revisarlo':'Carga una imagen para poder revisarla';$('expand').disabled=busy||connecting||!src;$('retryPreview').disabled=busy||connecting||!src;$('queueAdd').disabled=busy||connecting||queue.length>=12||!!editing;$('queueClear').disabled=busy||connecting;$('useResult').disabled=busy||connecting||!embedded||!$('history').value;$('edit').disabled=busy||connecting||!embedded||!$('history').value;$('hideSource').disabled=busy||connecting||queue.length>0;
  $('restore').disabled=busy||connecting||(!previewRecord&&!lastApplied);
  $('savePNG').disabled=connecting||(busy?!lastResult?.png:!src&&!lastResult?.png);$('savePSD').disabled=connecting||(busy?!lastResult?.psd:!src&&!lastResult?.psd);
@@ -63,14 +66,43 @@ function paintSourceFacts(){
 function renderControls({light=false}={}){
  const o=options();$('toolTitle').textContent=titles[tool];$('toolDescription').textContent=tool==='halftone'?'Convierte tonos o transparencias en una trama de puntos. Los huecos dejan ver la camiseta.':tool==='alpha'?'Limpia las zonas semitransparentes para evitar restos de tinta. El modo por umbral permite conservar más detalle.':'Selecciona un color con los presets, el código HEX o pulsando sobre la vista previa. Los tonos coincidentes quedarán transparentes.';$('colorSettings').hidden=tool==='alpha';$('halfSettings').hidden=tool!=='halftone';$('alphaSettings').hidden=tool!=='alpha';$('colorLabel').textContent=tool==='color'?'Color que deseas eliminar':'Color de camiseta';
  for(const k of Object.keys(initial))if(k!=='tool'&&$(k)&&String($(k).value)!==String(o[k]))$(k).value=o[k];if($('hex').value!==o.fabric)$('hex').value=o.fabric;$('cutoffRow').hidden=o.alphaMode==='strict';
- for(const k of ['pitch','density','strength','tolerance','angle','gamma','cutoff'])$(k+'Out').value=o[k]+(k==='pitch'?' px':k==='angle'?'°':['density','strength','tolerance'].includes(k)?'%':'');
- $('cutoffOut').value=Math.round(o.cutoff/255*100)+'%';$('lpi').textContent=src?(o.dpi/o.pitch).toFixed(1)+' LPI · '+printCentimeters(src.width,o.dpi)+' × '+printCentimeters(src.height,o.dpi)+' cm. Subir el DPI reduce ese tamaño.':(o.dpi/o.pitch).toFixed(1)+' LPI · el tamaño en cm aparece al cargar un archivo.';
+ for(const k of Object.keys(numberFields)){const el=$(k+'Num');if(el&&document.activeElement!==el&&String(el.value)!==String(o[k]))el.value=o[k]}
+ if($('cutoffNum')&&document.activeElement!==$('cutoffNum')){const pct=String(Math.round(o.cutoff/255*100));if($('cutoffNum').value!==pct)$('cutoffNum').value=pct}
+ $('lpi').textContent=src?(o.dpi/o.pitch).toFixed(1)+' LPI · '+printCentimeters(src.width,o.dpi)+' × '+printCentimeters(src.height,o.dpi)+' cm. Subir el DPI reduce ese tamaño.':(o.dpi/o.pitch).toFixed(1)+' LPI · el tamaño en cm aparece al cargar un archivo.';
+ markTastes();
  paintSourceFacts();
  document.querySelectorAll('[data-tool]').forEach(b=>{b.classList.toggle('selected',b.dataset.tool===tool);b.setAttribute('aria-pressed',String(b.dataset.tool===tool))});
  $('preview').classList.toggle('eyedrop',tool==='color');$('preview').title=tool==='color'?'Clic en un píxel con tinta para tomar su color':'';
  document.querySelectorAll('#swatches button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.color===o.fabric)));
  $('editHint').textContent=editing?'Editando parámetros de '+editing.name+' · se conserva la versión anterior.':'Los resultados son capas con máscara rasterizada. Puedes editarlas en Photopea.';
- if(!light){renderQueue();buttons();}else if(queueEdit>=0){const row=$('queueList').children[queueEdit];if(row){row.querySelector('strong').textContent=(queueEdit+1)+'. '+stepTitle(o);row.querySelector('.step-text small').textContent=describeStep(o)}}
+ if(!light){renderQueue();renderTastes();buttons();}else if(queueEdit>=0){const row=$('queueList').children[queueEdit];if(row){row.querySelector('strong').textContent=(queueEdit+1)+'. '+stepTitle(o);row.querySelector('.step-text small').textContent=describeStep(o)}}
+}
+function renderTastes(){
+ const box=$('tastes');if(!box)return;box.replaceChildren();
+ for(const t of tastes){const row=document.createElement('div');row.className='taste-row';const b=document.createElement('button');b.type='button';b.dataset.taste=t.id;b.textContent=t.name;b.title=describeStep(t.options);b.onclick=()=>applyTaste(t);const x=document.createElement('button');x.type='button';x.textContent='×';x.title='Quitar '+t.name;x.setAttribute('aria-label','Quitar '+t.name);x.onclick=()=>removeTaste(t.id);row.append(b,x);box.append(row)}
+ markTastes();
+}
+function markTastes(){const o=options();for(const b of $('tastes').querySelectorAll('[data-taste]')){const t=tastes.find(x=>x.id===b.dataset.taste);b.setAttribute('aria-pressed',String(!!t&&tool==='halftone'&&sameTaste(o,t.options)))}}
+function applyTaste(t){if(busy||connecting)return;const dpi=byTool.halftone.dpi;tool='halftone';byTool.halftone=normalize({...t.options,tool:'halftone',dpi});editing=null;$('history').value='';changed();status('Gusto '+t.name+' en la vista. Revisa antes de aplicar.')}
+function removeTaste(id){if(busy||connecting)return;const gone=tastes.find(t=>t.id===id);tastes=tastes.filter(t=>t.id!==id);persistTastes();renderTastes();status(gone?'Gusto '+gone.name+' quitado. Los demás siguen en este navegador.':'Gusto quitado.')}
+function saveTaste(){
+ const name=$('tasteName').value.trim().replace(/\s+/g,' ').slice(0,24);
+ if(!name){status('Ponle un nombre al gusto.',true);return}
+ if(tastes.length>=12){status('Máximo 12 gustos. Quita uno para guardar otro.',true);return}
+ if(tastes.some(t=>t.name.toLowerCase()===name.toLowerCase())){status('Ya hay un gusto con ese nombre.',true);return}
+ tastes.push({id:uid().replace(/[^a-z0-9]/gi,'').slice(0,16),name,options:normalize({...byTool.halftone,tool:'halftone'})});
+ persistTastes();$('tasteName').value='';renderTastes();status('Gusto '+name+' guardado. Pulsa su botón para volver a usarlo.');
+}
+function commitTyped(key){
+ const [a,b,step]=numberFields[key],n=readNumber($(key+'Num').value);
+ if(n==null){status('Escribe un número.',true);renderControls({light:true});return}
+ let v=Math.round(n/step)*step;v=Math.min(b,Math.max(a,v));v=step>=1?Math.round(v):Math.round(v*1000)/1000;
+ byTool[tool][key]=v;changed(true);
+}
+function commitCutoff(){
+ const n=readNumber($('cutoffNum').value);
+ if(n==null){status('Escribe un porcentaje del 1 al 100.',true);renderControls({light:true});return}
+ const pct=Math.min(100,Math.max(1,Math.round(n)));byTool[tool].cutoff=Math.min(255,Math.max(1,Math.round(pct/100*255)));changed(true);
 }
 let paintedImage=null;
 function draw(){
@@ -171,6 +203,8 @@ async function perform(isPreview=false){
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),30000)}
 for(const [n,c] of presets){const b=document.createElement('button');b.style.background=c;b.dataset.color=c;b.title=n+' '+c;b.setAttribute('aria-label',n);b.onclick=()=>{byTool[tool].fabric=c;changed()};$('swatches').append(b)}
 for(const k of Object.keys(initial))if(k!=='tool'&&$(k))$(k).oninput=()=>{byTool[tool][k]=typeof initial[k]==='number'?Number($(k).value):$(k).value;changed(true)};
+for(const k of Object.keys(numberFields))$(k+'Num').addEventListener('change',()=>commitTyped(k));
+$('cutoffNum').addEventListener('change',commitCutoff);$('saveTaste').onclick=saveTaste;
 $('hex').onchange=()=>{if(/^#[0-9a-f]{6}$/i.test($('hex').value)){byTool[tool].fabric=$('hex').value;changed()}else{renderControls();status('Usa un color HEX de 6 dígitos, como #171717.',true)}};
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{if(busy||connecting)return;if(queue.length){if(b.dataset.tool!==tool)addStep(b.dataset.tool);return}tool=b.dataset.tool;editing=null;$('history').value='';changed()});
 $('reset').onclick=()=>{byTool[tool]={...initial,tool};changed()};$('original').onclick=()=>{showOriginal=true;draw()};$('effect').onclick=()=>{showOriginal=false;draw()};$('fabricView').onchange=draw;
