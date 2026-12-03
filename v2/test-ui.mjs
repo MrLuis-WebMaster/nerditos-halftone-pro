@@ -14,6 +14,10 @@ try{
  await page.locator('.source-panel summary').click();await page.locator('#file').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
  await page.waitForFunction(()=>!document.querySelector('#apply').disabled);await page.locator('.source-panel summary').click();
  await page.waitForFunction(()=>document.querySelector('#previewState').textContent==='Vista al día');
+ assert.match(await page.locator('#lpi').textContent(),/1\.35 × 1\.02 cm/);assert.equal(await page.locator('#memoryNote').isHidden(),true);
+ await page.locator('#dpi').evaluate(el=>{el.value='600';el.dispatchEvent(new Event('input',{bubbles:true}))});
+ assert.match(await page.locator('#lpi').textContent(),/0\.68 × 0\.51 cm/);
+ await page.locator('#dpi').evaluate(el=>{el.value='300';el.dispatchEvent(new Event('input',{bubbles:true}))});
  await page.setViewportSize({width:528,height:650});
  const before=await page.locator('.preview-panel').boundingBox();const actionBefore=await page.locator('#apply').boundingBox();
  assert.ok(before.y>=0&&before.y+before.height<650);assert.ok(actionBefore.y+actionBefore.height<=650);

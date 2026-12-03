@@ -48,6 +48,8 @@ export function sampleOpaqueColor(data,w,h,x,y){
  if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=w||y>=h)return null;
  const i=(y*w+x)*4;if(!data[i+3])return null;return '#'+[data[i],data[i+1],data[i+2]].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
+export function printCentimeters(px,dpi){const cm=px/dpi*2.54;return cm.toFixed(cm>=10?1:2)}
+export function decodedMegabytes(w,h){return Math.round(w*h*4/1048576)}
 export function label(o,id){o=normalize(o);const t=o.tool==='halftone'?'Semitonos':o.tool==='alpha'?'Limpiar alfa':'Borrar color '+o.fabric;return 'NERDITOS | '+t+' | '+id;}
 export function stats(){return {opaque:0,partial:0,transparent:0,hash:2166136261};}
 export function scan(s,alpha){for(const a of alpha){if(a===255)s.opaque++;else if(a)s.partial++;else s.transparent++;s.hash=Math.imul(s.hash^a,16777619)>>>0;}return s;}

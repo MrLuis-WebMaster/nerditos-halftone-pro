@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep,mergeOperations,pruneOperations,applyFailureLead} from './pipeline.mjs';
-import {maskTile} from './domain.mjs';
+import {maskTile,printCentimeters,decodedMegabytes} from './domain.mjs';
 const a=Uint8ClampedArray.of(255,0,0,255,0,0,0,128,10,20,30,200,255,255,255,0);
 const steps=[{tool:'color',fabric:'#000000',tolerance:0},{tool:'alpha',alphaMode:'threshold',cutoff:150}];
 const r=pipelineMask(a,4,1,steps);
@@ -28,4 +28,6 @@ assert.equal(applyFailureLead({}),'No se modificó el PSD. ');
 assert.equal(applyFailureLead({transferred:true,confirmedRollback:true}),'No se modificó el PSD. ');
 assert.match(applyFailureLead({transferred:true,confirmedRollback:false}),/Revisa las capas/);
 assert.match(applyFailureLead({preview:true,transferred:true}),/Vista no aplicada/);
+assert.equal(printCentimeters(12000,300),'101.6');assert.equal(printCentimeters(8000,300),'67.7');assert.equal(printCentimeters(12000,600),'50.8');assert.equal(printCentimeters(160,300),'1.35');
+assert.equal(decodedMegabytes(12000,12000),549);assert.equal(decodedMegabytes(12000,8000),366);
 console.log('PASS: chained masks, region coordinates, selection, history, ordering and settings import');
