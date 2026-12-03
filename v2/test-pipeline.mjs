@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep,mergeOperations,pruneOperations} from './pipeline.mjs';
+import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep,mergeOperations,pruneOperations,applyFailureLead} from './pipeline.mjs';
 import {maskTile} from './domain.mjs';
 const a=Uint8ClampedArray.of(255,0,0,255,0,0,0,128,10,20,30,200,255,255,255,0);
 const steps=[{tool:'color',fabric:'#000000',tolerance:0},{tool:'alpha',alphaMode:'threshold',cutoff:150}];
@@ -24,4 +24,8 @@ assert.equal(merged.imported,2);assert.equal(merged.skipped,2);assert.equal(merg
 assert.throws(()=>mergeOperations({}, {version:2,operations:[]}),/inválido/);
 const many=Object.fromEntries(Array.from({length:42},(_,i)=>['k'+i,{name:'k'+i,created:i}]));
 assert.equal(Object.keys(pruneOperations(many)).length,40);assert.equal(pruneOperations(many)['k41'].created,41);const one={a:{name:'a',created:1}};assert.equal(pruneOperations(one),one);
+assert.equal(applyFailureLead({}),'No se modificó el PSD. ');
+assert.equal(applyFailureLead({transferred:true,confirmedRollback:true}),'No se modificó el PSD. ');
+assert.match(applyFailureLead({transferred:true,confirmedRollback:false}),/Revisa las capas/);
+assert.match(applyFailureLead({preview:true,transferred:true}),/Vista no aplicada/);
 console.log('PASS: chained masks, region coordinates, selection, history, ordering and settings import');

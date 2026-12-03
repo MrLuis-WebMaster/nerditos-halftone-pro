@@ -27,6 +27,12 @@ export function mergeOperations(records,data){
  for(const r of data.operations){try{if(!r||typeof r.name!=='string'||!r.name.startsWith('NERDITOS | ')||!Array.isArray(r.names)||!r.names.every(n=>typeof n==='string')){skipped++;continue;}next[r.name]={...r,options:normalize(r.options)};imported++;}catch{skipped++;}}
  return {records:next,imported,skipped};
 }
+// A transfer that started and was not rolled back may already have changed the PSD.
+export function applyFailureLead({preview=false,transferred=false,confirmedRollback=false}={}){
+ if(preview)return 'Vista no aplicada. ';
+ if(transferred&&!confirmedRollback)return 'Photopea no confirmó el estado del documento. Revisa las capas antes de seguir. ';
+ return 'No se modificó el PSD. ';
+}
 export function pruneOperations(records,max=40){
  const list=Object.values(records);if(list.length<=max)return records;
  list.sort((a,b)=>(b.created||0)-(a.created||0));return Object.fromEntries(list.slice(0,max).map(r=>[r.name,r]));
