@@ -1,10 +1,10 @@
 {
   "name": "nerditos-halftone-pro",
   "private": true,
-  "version": "2.2.6-beta",
+  "version": "2.2.7-beta",
   "type": "module",
   "scripts": {
-    "test": "node test.mjs && node test-png.mjs && node v2/test-engine.mjs && node v2/test-adapter.mjs && node v2/test-handshake.mjs && node v2/test-panel-transfer.mjs && node v2/test-pipeline.mjs && node v2/test-preview-scheduler.mjs && node v2/test-large-psd.mjs",
+    "test": "node test.mjs && node test-png.mjs && node v2/test-engine.mjs && node v2/test-adapter.mjs && node v2/test-handshake.mjs && node v2/test-panel-transfer.mjs && node v2/test-pipeline.mjs && node v2/test-preview-scheduler.mjs && node v2/test-large-psd.mjs && node v2/test-mask-identity.mjs",
     "test:v2": "node v2/test-engine.mjs && node v2/test-adapter.mjs && node v2/test-pipeline.mjs",
     "test:live": "node v2/run-live-test.mjs",
     "test:ui": "node v2/test-ui.mjs"

@@ -7,6 +7,7 @@ function getRank(shape){
  cells.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);for(let j=0;j<cells.length;j++)rank[cells[j][1]]=(j+.5)/cells.length;
  rankCache.set(shape,rank);return rank;
 }
+export function screenRank(shape){return getRank(shape);}
 export function render(data,w,h,o,offsetX=0,offsetY=0,averageProxy=false){
  const out=new Uint8ClampedArray(data.length),clamp=x=>Math.max(0,Math.min(1,x)), rgb=x=>[1,3,5].map(i=>parseInt(x.slice(i,i+2),16));
  const base=rgb(o.fabric),ink=rgb(o.ink),n=128,rank=getRank(o.shape);

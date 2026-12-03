@@ -27,3 +27,16 @@ export function createLatestPreview({makeWorker,onResult,onError,onState=()=>{},
   isPending:()=>!!(running||next||delayTimer!==null)
  };
 }
+// Keep the source pixels in the preview worker. Slider moves send parameters only.
+export function previewCacheUpdate(cache,message){
+ const w=message.w|0,h=message.h|0;
+ if(message.data){
+  const data=message.data instanceof Uint8ClampedArray?message.data:new Uint8ClampedArray(message.data);
+  if(data.length!==w*h*4)return {cache,miss:false,error:'Vista previa de tamaño incorrecto.'};
+  let selection=null;
+  if(message.selection){selection=message.selection instanceof Uint8Array?message.selection:new Uint8Array(message.selection);if(selection.length!==w*h)return {cache,miss:false,error:'Selección de la vista inválida.'};}
+  return {cache:{key:message.key,w,h,data,selection},miss:false,error:null};
+ }
+ if(!cache||cache.key!==message.key||cache.w!==w||cache.h!==h)return {cache,miss:true,error:null};
+ return {cache,miss:false,error:null};
+}

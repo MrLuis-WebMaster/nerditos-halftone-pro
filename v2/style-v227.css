@@ -1,0 +1,15 @@
+#preview.eyedrop{cursor:crosshair}
+#status.is-error{color:#ffb4ab}
+main>.actions #status{max-height:4.6em;font-size:12px;line-height:1.35}
+.source-panel summary #pickFile{min-height:22px;padding:1px 7px;font-size:11px;flex:none}
+#swatches button{height:32px}
+label>span input[type=number]{width:4.8em;flex:none;margin-left:auto;padding:2px 4px;min-height:26px;text-align:right;font-variant-numeric:tabular-nums}
+#tasteName::placeholder{color:var(--muted);opacity:1}
+.tastes{display:flex;flex-wrap:wrap;gap:4px}
+.taste-row{display:flex;align-items:center}
+.taste-row>button:first-child{min-height:28px;padding:3px 8px;font-size:12px;border-radius:6px 0 0 6px}
+.taste-row>button:last-child{min-height:28px;min-width:28px;padding:0 6px;border-radius:0 6px 6px 0;border-left:0}
+.taste-row>button[aria-pressed=true]{background:#35452c;border-color:#9dc475}
+.taste-save input{flex:1}
+::selection{background:#c4eb92;color:#141516}
+html{scrollbar-color:#4a5244 #141516}
