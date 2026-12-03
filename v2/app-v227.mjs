@@ -1,5 +1,5 @@
 import {createLatestPreview} from './preview-scheduler.mjs';
-import {stepTitle,describeStep,sortedHistory,moveStep,mergeOperations,pruneOperations,applyFailureLead} from './pipeline.mjs';
+import {stepTitle,describeStep,sortedHistory,moveStep,mergeOperations,pruneOperations,applyFailureLead,idleLimit} from './pipeline.mjs';
 import {createViewer} from './viewer-v222.mjs';
 import {initial,normalize,presets,label,matchStats,sampleOpaqueColor,printCentimeters,decodedMegabytes} from './domain.mjs';
 import {Bridge,sameTarget,readDocument,capture,sourceIndices,resolveSources,insertMasked,finishScript,removeNamedScript,restorePreviewScript,visibilityScript,captureSelection,groupAndVerify,blocksSource,checkTransferState,readTabInventory} from './adapter.mjs?rev=227';
@@ -22,11 +22,10 @@ function log(s){$('log').textContent=(new Date().toLocaleTimeString()+' '+s+'\n'
 function setBusy(v){busy=v;if(v)cancelPreview();else if(src&&previewReadyRev!==revision&&!previewController.isPending()&&!previewError)changed(true);buttons()}
 function buttons(){
  for(const b of document.querySelectorAll('[data-tool],#settings input,#settings select,#swatches button,#reset,#source,#sync,#edit,#history,#hideSource,#diagnostic,#file,#exportSettings,#importSettings,#retryPreview,#queueAdd,#queueClear,#expand,#useResult,[data-queue],[data-history]'))b.disabled=busy||connecting||b.dataset.boundary==='1';
- $('apply').disabled=busy||connecting||!src;$('apply').textContent=queue.length?'Revisar secuencia ('+queue.length+')':'Revisar resultado';$('expand').disabled=busy||connecting||!src;$('retryPreview').disabled=busy||connecting||!src;$('queueAdd').disabled=busy||connecting||queue.length>=12||!!editing;$('queueClear').disabled=busy||connecting;$('useResult').disabled=busy||connecting||!embedded||!$('history').value;$('edit').disabled=busy||connecting||!embedded||!$('history').value;$('hideSource').disabled=busy||connecting||queue.length>0;
+ $('apply').disabled=busy||connecting||!src;$('apply').textContent=queue.length?'Revisar secuencia ('+queue.length+')':'Revisar resultado';$('apply').title=src?'Abrir la revisión antes de modificar el PSD':embedded?'Vincula un diseño para poder revisarlo':'Carga una imagen para poder revisarla';$('expand').disabled=busy||connecting||!src;$('retryPreview').disabled=busy||connecting||!src;$('queueAdd').disabled=busy||connecting||queue.length>=12||!!editing;$('queueClear').disabled=busy||connecting;$('useResult').disabled=busy||connecting||!embedded||!$('history').value;$('edit').disabled=busy||connecting||!embedded||!$('history').value;$('hideSource').disabled=busy||connecting||queue.length>0;
  $('restore').disabled=busy||connecting||(!previewRecord&&!lastApplied);
  $('savePNG').disabled=connecting||(busy?!lastResult?.png:!src&&!lastResult?.png);$('savePSD').disabled=connecting||(busy?!lastResult?.psd:!src&&!lastResult?.psd);
- $('cancel').hidden=!activeWorker;$('indicator').classList.toggle('on',!!src);$('file').hidden=embedded;
- $('apply').title=src?'Abrir la revisión antes de modificar el PSD':'Vincula un diseño para poder revisarlo';
+ $('cancel').hidden=!activeWorker;$('indicator').classList.toggle('on',!!src);$('file').hidden=true;$('pickFile').hidden=embedded;$('pickFile').disabled=busy||connecting;
 }
 function options(){return normalize(byTool[tool])}
 
@@ -78,7 +77,7 @@ function draw(){
  const c=$('preview'),im=src&&(showOriginal?src.proxy:previewImage||src.proxy);$('empty').hidden=!!im;c.hidden=!im;
  c.parentElement.style.background=$('fabricView').checked?options().fabric:'';
  if(im&&im!==paintedImage){if(c.width!==im.width)c.width=im.width;if(c.height!==im.height)c.height=im.height;c.getContext('2d').putImageData(im,0,0);paintedImage=im}if(!im)paintedImage=null;
- $('original').classList.toggle('selected',showOriginal);$('effect').classList.toggle('selected',!showOriginal);
+ $('original').classList.toggle('selected',showOriginal);$('effect').classList.toggle('selected',!showOriginal);$('original').setAttribute('aria-pressed',String(showOriginal));$('effect').setAttribute('aria-pressed',String(!showOriginal));
 }
 function changed(light=false){
  if(queueEdit>=0&&queueEdit<queue.length)queue[queueEdit]=options();
@@ -119,11 +118,11 @@ function task(msg,onArtifact=()=>{}){
  return new Promise((resolve,reject)=>{
   let w,settled=false,idle,hard,phase='inicio';
   const done=(e,v)=>{if(settled)return;settled=true;clearTimeout(idle);clearTimeout(hard);if(w){w.onmessage=null;w.onerror=null;w.onmessageerror=null;w.terminate()}if(activeWorker===w)activeWorker=null;task.cancel=null;e?reject(e):resolve(v);buttons()};
-  const arm=()=>{clearTimeout(idle);idle=setTimeout(()=>done(Error('El cálculo dejó de responder en '+phase+'. Puedes reintentar o guardar los archivos disponibles.')),120000)};
+  const arm=()=>{clearTimeout(idle);idle=setTimeout(()=>done(Error('El cálculo dejó de responder en '+phase+'. Puedes reintentar o guardar los archivos disponibles.')),idleLimit(phase))};
   try{
    w=new Worker(new URL('./worker-v227.mjs',import.meta.url),{type:'module'});activeWorker=w;buttons();$('progress').hidden=false;$('progress').value=0;
    task.cancel=()=>done(Error('Cálculo cancelado.'));
-   w.onmessage=e=>{try{const m=e.data;arm();if(m.kind==='phase'){phase=m.text;status(m.text);$('progress').value=m.pct;log(m.text);return}if(m.kind==='progress'){$('progress').value=Math.min(99,m.pct);return}if(m.kind==='artifact'){onArtifact(m);return}if(m.error)done(Error(m.error));else if(m.kind==='built'||m.kind==='verified'){$('progress').value=100;done(null,m)}else done(Error('Respuesta inesperada del motor.'))}catch(e){done(e)}};
+   w.onmessage=e=>{try{const m=e.data;if(m.kind==='phase')phase=m.text;arm();if(m.kind==='phase'){status(m.text);$('progress').value=m.pct;log(m.text);return}if(m.kind==='progress'){$('progress').value=Math.min(99,m.pct);return}if(m.kind==='artifact'){onArtifact(m);return}if(m.error)done(Error(m.error));else if(m.kind==='built'||m.kind==='verified'){$('progress').value=100;done(null,m)}else done(Error('Respuesta inesperada del motor.'))}catch(e){done(e)}};
    w.onerror=e=>done(Error(e.message||'Error del motor de procesamiento.'));w.onmessageerror=()=>done(Error('No se pudo recibir el archivo generado.'));
    arm();hard=setTimeout(()=>done(Error('El cálculo superó el límite de 15 minutos.')),900000);w.postMessage(msg);
   }catch(e){done(e)}
@@ -177,6 +176,7 @@ document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{if(busy||conn
 $('reset').onclick=()=>{byTool[tool]={...initial,tool};changed()};$('original').onclick=()=>{showOriginal=true;draw()};$('effect').onclick=()=>{showOriginal=false;draw()};$('fabricView').onchange=draw;
 $('preview').onclick=e=>{if(tool!=='color'||!src||busy)return;const c=$('preview'),shown=showOriginal||!previewImage?src.proxy:previewImage,r=c.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*c.width/Math.max(1,r.width)),y=Math.floor((e.clientY-r.top)*c.height/Math.max(1,r.height)),hex=sampleOpaqueColor(shown.data,shown.width,shown.height,x,y);if(!hex){status('Ese punto es transparente. Pulsa un píxel que todavía tenga tinta.',true);return}byTool[tool].fabric=hex;changed()};
 $('source').onchange=()=>{editing=null;const mode=$('source').value;if(!['previous','operation'].includes(mode))chosenSourceName=null;$('history').value='';sync({manual:true})};$('sync').onclick=()=>{editing=null;sync({manual:true})};$('history').onchange=buttons;$('useResult').onclick=()=>useOperation($('history').value);$('queueAdd').onclick=()=>addStep();$('queueClear').onclick=clearQueue;
+$('pickFile').onclick=e=>{e.preventDefault();e.stopPropagation();if(!busy&&!connecting)$('file').click()};
 $('file').onchange=async()=>{if($('file').files[0])try{queue=[];queueEdit=-1;editing=null;await readBlob($('file').files[0],null,null,null);status('Archivo listo.'+largeFileNote())}catch(e){status(e.message)}};
 $('edit').onclick=()=>{const r=records[$('history').value];if(!r){editing=null;status('Selecciona una operación guardada.');return}queue=[];queueEdit=-1;editing=r;tool=r.options.tool;byTool[tool]=normalize(r.options);renderControls();setSourceMode(r.selection?'selection':'active');sync({edit:r})};
 $('exportSettings').onclick=()=>download(new Blob([JSON.stringify({version:1,operations:Object.values(records)},null,2)],{type:'application/json'}),'nerditos-ajustes.json');
@@ -194,4 +194,4 @@ renderControls();draw();if(embedded){setTimeout(()=>sync(),300);setInterval(asyn
  if(src||busy||connecting)return;
  if(blocksSource(bridge,s)){doc=null;$('doc').textContent='PSD auxiliar';status('Vuelve a tu diseño original. No se procesará este archivo auxiliar.');return}
  if(s){editing=null;lastApplied=null;queue=[];queueEdit=-1;setSourceMode('active');sync()}
- },2500);window.addEventListener('pagehide',()=>{cancelPreview();if(previewRecord&&!bridge.pending&&!busy)bridge.script(restorePreviewScript(previewRecord.key,previewRecord.name,previewRecord.originals)).catch(()=>{})})}else{$('doc').textContent='Modo independiente';$('origin').textContent='Carga un PNG, JPEG o WebP para generar un PSD editable.';$('source').hidden=true;$('sync').hidden=true;$('edit').hidden=true;$('history').hidden=true;$('useResult').hidden=true;$('hideSource').parentElement.hidden=true;$('restore').hidden=true;status('Selecciona un archivo.');buttons()}
+ },2500);window.addEventListener('pagehide',()=>{cancelPreview();if(previewRecord&&!bridge.pending&&!busy)bridge.script(restorePreviewScript(previewRecord.key,previewRecord.name,previewRecord.originals)).catch(()=>{})})}else{$('doc').textContent='Modo independiente';$('origin').textContent='Carga un PNG, JPEG o WebP para generar un PSD editable.';$('source').hidden=true;$('sync').hidden=true;$('edit').hidden=true;$('history').hidden=true;$('useResult').hidden=true;$('hideSource').parentElement.hidden=true;$('restore').hidden=true;status('Pulsa Cargar para elegir una imagen.');buttons()}

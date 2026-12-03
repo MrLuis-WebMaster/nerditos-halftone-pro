@@ -33,6 +33,7 @@ export function applyFailureLead({preview=false,transferred=false,confirmedRollb
  if(transferred&&!confirmedRollback)return 'Photopea no confirmó el estado del documento. Revisa las capas antes de seguir. ';
  return 'No se modificó el PSD. ';
 }
+export function idleLimit(phase){return String(phase||'').startsWith('Terminando compresión')?600000:120000}
 export function pruneOperations(records,max=40){
  const list=Object.values(records);if(list.length<=max)return records;
  list.sort((a,b)=>(b.created||0)-(a.created||0));return Object.fromEntries(list.slice(0,max).map(r=>[r.name,r]));

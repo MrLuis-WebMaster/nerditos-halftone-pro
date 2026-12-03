@@ -10,6 +10,10 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:360,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
+ assert.equal(await page.locator('#pickFile').isVisible(),true);assert.equal(await page.locator('#file').isHidden(),true);
+ assert.equal(await page.locator('.sequence-panel h2').textContent(),'Secuencia de efectos');
+ const chooser=page.waitForEvent('filechooser');await page.locator('#pickFile').click();await chooser;
+ assert.equal(await page.locator('.source-panel').evaluate(el=>el.open),false);
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=160;c.height=120;const x=c.getContext('2d');x.fillStyle='#e43a55';x.fillRect(0,0,90,120);x.fillStyle='rgba(0,0,0,.5)';x.fillRect(90,0,70,120);return c.toDataURL('image/png').split(',')[1]});
  await page.locator('.source-panel summary').click();await page.locator('#file').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
  await page.waitForFunction(()=>!document.querySelector('#apply').disabled);await page.locator('.source-panel summary').click();

@@ -1,5 +1,7 @@
 #preview.eyedrop{cursor:crosshair}
 #status.is-error{color:#ffb4ab}
-main>.actions #status{max-height:4.6em}
+main>.actions #status{max-height:4.6em;font-size:12px;line-height:1.35}
+.source-panel summary #pickFile{min-height:22px;padding:1px 7px;font-size:11px;flex:none}
+#swatches button{height:32px}
 ::selection{background:#c4eb92;color:#141516}
 html{scrollbar-color:#4a5244 #141516}
