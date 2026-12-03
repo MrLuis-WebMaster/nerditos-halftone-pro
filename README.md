@@ -85,3 +85,6 @@ Live CI 46912946602 passed the seed PSD and tab inventory, then crashed inside t
 
 ## 2.2.6 beta
 Live CI 46913446301 passed all three masked transfers, grouping, commit and tab cleanup on the 4x4 fixture. The remaining failure was selection capture after the active layer became a group. Place the selection scratch layer relative to the first root layer when it was created inside a group, check root ownership, remove it on fill failure, and confirm restoration. Mock regression covers nested insertion and failure. Live test still checks alpha and additionally compares layer state and active group after selection capture. Live confirmation remains pending.
+
+## 2.2.7 beta
+The mask math is unchanged and checked against the previous renderer. Halftone, color removal and alpha cleanup run in tighter loops, and full-resolution export reads each band in one pass instead of 2048 px tiles. The preview worker keeps the source pixels, so moving a slider sends only the new parameters. The eyedropper samples the pixel you see and ignores transparent holes. Import of settings skips broken records instead of aborting, and local history keeps the 40 newest operations. A failed apply says the PSD was not modified and that the generated files can still be saved. Errors in the status line stay readable. Live Photopea confirmation is still pending.

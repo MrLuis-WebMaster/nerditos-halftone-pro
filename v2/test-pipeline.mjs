@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep} from './pipeline.mjs';
+import {pipelineMask,regionFor,moveStep,sortedHistory,describeStep,mergeOperations,pruneOperations} from './pipeline.mjs';
 import {maskTile} from './domain.mjs';
 const a=Uint8ClampedArray.of(255,0,0,255,0,0,0,128,10,20,30,200,255,255,255,0);
 const steps=[{tool:'color',fabric:'#000000',tolerance:0},{tool:'alpha',alphaMode:'threshold',cutoff:150}];
@@ -18,4 +18,10 @@ assert.deepEqual(moveStep([1,2,3],1,-1),[2,1,3]);assert.deepEqual(moveStep([1,2]
 assert.equal(sortedHistory({a:{name:'a',created:2},b:{name:'b',created:1},c:{name:'c'}},[{name:'a'},{name:'b'}]).map(r=>r.name).join(','),'b,a');
 assert.ok(describeStep({tool:'color',fabric:'#111111',tolerance:8}).includes('#111111'));
 assert.throws(()=>pipelineMask(a,4,1,[]),/secuencia/);
-console.log('PASS: chained masks, region coordinates, selection, history and ordering (11 checks)');
+const kept={name:'NERDITOS | Semitonos | a',names:['A'],options:{tool:'halftone'},created:1};
+const merged=mergeOperations({old:kept},{version:1,operations:[kept,{name:'nope'},{name:'NERDITOS | Limpiar alfa | b',names:['B'],options:{tool:'nope'}},{name:'NERDITOS | Limpiar alfa | c',names:['C'],options:{tool:'alpha'},created:2}]});
+assert.equal(merged.imported,2);assert.equal(merged.skipped,2);assert.equal(merged.records['NERDITOS | Limpiar alfa | c'].options.tool,'alpha');
+assert.throws(()=>mergeOperations({}, {version:2,operations:[]}),/inválido/);
+const many=Object.fromEntries(Array.from({length:42},(_,i)=>['k'+i,{name:'k'+i,created:i}]));
+assert.equal(Object.keys(pruneOperations(many)).length,40);assert.equal(pruneOperations(many)['k41'].created,41);const one={a:{name:'a',created:1}};assert.equal(pruneOperations(one),one);
+console.log('PASS: chained masks, region coordinates, selection, history, ordering and settings import');

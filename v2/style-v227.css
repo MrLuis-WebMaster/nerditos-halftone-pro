@@ -1,0 +1,5 @@
+#preview.eyedrop{cursor:crosshair}
+#status.is-error{color:#ffb4ab}
+main>.actions #status{max-height:4.6em}
+::selection{background:#c4eb92;color:#141516}
+html{scrollbar-color:#4a5244 #141516}

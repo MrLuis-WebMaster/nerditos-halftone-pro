@@ -21,3 +21,13 @@ export function regionFor(w,h,zoom,cx=.5,cy=.5,max=768){
 }
 export function sortedHistory(records,layers){const names=new Set(layers.map(l=>l.name));return Object.values(records).filter(r=>names.has(r.name)).sort((a,b)=>(a.created||0)-(b.created||0))}
 export function moveStep(steps,index,delta){const out=[...steps],to=index+delta;if(index<0||index>=out.length||to<0||to>=out.length)return out;[out[index],out[to]]=[out[to],out[index]];return out;}
+export function mergeOperations(records,data){
+ if(!data||data.version!==1||!Array.isArray(data.operations))throw Error('Archivo de ajustes inválido.');
+ const next={...records};let imported=0,skipped=0;
+ for(const r of data.operations){try{if(!r||typeof r.name!=='string'||!r.name.startsWith('NERDITOS | ')||!Array.isArray(r.names)||!r.names.every(n=>typeof n==='string')){skipped++;continue;}next[r.name]={...r,options:normalize(r.options)};imported++;}catch{skipped++;}}
+ return {records:next,imported,skipped};
+}
+export function pruneOperations(records,max=40){
+ const list=Object.values(records);if(list.length<=max)return records;
+ list.sort((a,b)=>(b.created||0)-(a.created||0));return Object.fromEntries(list.slice(0,max).map(r=>[r.name,r]));
+}
