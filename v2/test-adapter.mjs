@@ -71,5 +71,13 @@ d.layers=[applied,again];d.activeLayer={name:'Resultado RGB + mascara',visible:t
 check(parseDocument(run(readScript(state.key))).active===-1);
 again.visible=false;check(parseDocument(run(readScript(state.key))).active===0);
 d.activeLayer=inner;again.visible=true;check(parseDocument(run(readScript(state.key))).active===0);
+const deep={name:'Art',visible:true},mid={name:'Mid',visible:true,layers:[deep]},hiddenRoot={name:'Hidden',visible:false,layers:[mid]},unrelated={name:'Photo',visible:true};
+d.layers=[hiddenRoot,unrelated];d.activeLayer={name:'Art',visible:true};
+check(parseDocument(run(readScript(state.key))).active===-1);
+const older={name:'NERDITOS | Semitonos | old',visible:false,layers:[{name:'Resultado RGB + mascara',visible:true}]};
+const newer={name:'NERDITOS | Semitonos | new',visible:false,layers:[{name:'Resultado RGB + mascara',visible:true}]};
+d.layers=[older,newer,unrelated];d.activeLayer={name:'Resultado RGB + mascara',visible:true};
+check(parseDocument(run(readScript(state.key))).active===-1);
+newer.visible=true;check(parseDocument(run(readScript(state.key))).active===1);
 let unresolved=false;try{sourceIndices({...state,active:-1},'active')}catch(e){unresolved=e.message.includes('Actualizar origen')}check(unresolved);
 console.log(checks+' checks including reopen after a grouped apply');
