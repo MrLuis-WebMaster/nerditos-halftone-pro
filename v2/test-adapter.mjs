@@ -57,3 +57,19 @@ check(run(selectionLayerScript(selectionState,selectionName))===true);check(move
 run(removeNamedScript(state.key,selectionName));run(restoreActiveScript(selectionState));check(d.activeLayer===rootGroup&&d.layers.every((l,i)=>l.name===selectionState.layers[i].name&&l.visible===selectionState.layers[i].visible));
 d.selection.fill=()=>{throw Error('fill failure')};let fillFailed=false;try{run(selectionLayerScript(selectionState,selectionName))}catch(e){fillFailed=e.message==='fill failure'}check(fillFailed);check(!d.layers.some(l=>l.name===selectionName)&&rootGroup.layers.length===1);run(restoreActiveScript(selectionState));
 console.log(checks+' checks including nested selection layer placement, cleanup and failure recovery');
+
+// Reopen: Photopea reports a new wrapper for the inner result, so === misses it.
+const inner={name:'Resultado RGB + mascara',visible:true};
+const applied={name:'NERDITOS | Semitonos | abc',visible:true,layers:[inner]};
+const hiddenSource={name:'Background',visible:false};
+d.layers=[applied,hiddenSource];app.activeDocument=d;
+d.activeLayer={name:'Resultado RGB + mascara',visible:true};
+check(parseDocument(run(readScript(state.key))).active===0);
+d.activeLayer=inner;check(parseDocument(run(readScript(state.key))).active===0);
+const again={name:'NERDITOS | Semitonos | def',visible:true,layers:[{name:'Resultado RGB + mascara',visible:true}]};
+d.layers=[applied,again];d.activeLayer={name:'Resultado RGB + mascara',visible:true};
+check(parseDocument(run(readScript(state.key))).active===-1);
+again.visible=false;check(parseDocument(run(readScript(state.key))).active===0);
+d.activeLayer=inner;again.visible=true;check(parseDocument(run(readScript(state.key))).active===0);
+let unresolved=false;try{sourceIndices({...state,active:-1},'active')}catch(e){unresolved=e.message.includes('Actualizar origen')}check(unresolved);
+console.log(checks+' checks including reopen after a grouped apply');
